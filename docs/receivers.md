@@ -132,9 +132,19 @@ Rules specific to Scoop:
 
 Agreed by the user:
 
-- Automatic, immediate: a `repository_dispatch` is sent after a project publishes a complete release (all assets present).
+- Automatic, immediate: after a complete release, send `repository_dispatch` with event type `update-package` and `client_payload.package` (catalog project ID) and `client_payload.version` (stable version, with optional `v`). Receivers also accept the existing `update-<project>` events during migration.
 - Periodic recovery sync: a scheduled run reconciles every destination against its catalog entries, so missed dispatches converge.
-- Manual: `workflow_dispatch` with tag/version input.
+- Manual: `workflow_dispatch` with a catalog project ID and optional version (omitting the version selects the latest stable release).
+
+A producer can notify any of the five receivers with the same command:
+```sh
+gh api repos/vmvarela/rpm-packages/dispatches --method POST \
+  -f event_type=update-package \
+  -f 'client_payload[package]=sql-pipe' \
+  -f 'client_payload[version]=0.28.1'
+```
+
+For a new project, add `catalog/<project>.json`, publish the declared assets and checksums from its producer, and bump the full `PACKAGE_DISTRIBUTION_SHA` in the enabled receivers. The shared resolver validates the package and destination against that pinned catalog. No per-project workflow edits are needed for dispatch or manual selection; Nix still needs its package exposed in the flake. Wait for receivers to adopt the generic event before switching existing producers.
 
 Recovery sync runs inside each destination, not in this repository: every destination workflow has a daily `schedule` that reads its own catalog entries, resolves the latest stable release of each package, and publishes only the packages whose state is behind. A missed dispatch therefore converges on the next scheduled run. The crons are staggered so the five destinations never publish at the same minute.
 

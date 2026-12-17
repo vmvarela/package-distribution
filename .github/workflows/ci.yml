@@ -26,7 +26,7 @@ jobs:
           for f in scripts/*.mjs; do node --check "$f"; done
           bash -n scripts/*.sh
       - name: Catalog unit tests
-        run: node --test test/validate-catalog.test.mjs
+        run: node --test test/validate-catalog.test.mjs test/resolve-update.test.mjs
       - name: Validate catalog
         run: node scripts/validate-catalog.mjs catalog/*.json
       - name: APT publisher tests (no skips)
