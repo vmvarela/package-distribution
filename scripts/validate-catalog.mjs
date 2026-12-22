@@ -10,7 +10,15 @@ export const NIX_SYSTEMS = ["x86_64-linux", "aarch64-linux", "x86_64-darwin", "a
 // Scoop architecture names come from the manifest format, not from the release naming.
 export const SCOOP_ARCHES = ["64bit", "32bit", "arm64"];
 // Each channel validates against its own architecture vocabulary; `apt` stays required for every catalog today.
-const CHANNELS = { apt: APT_ARCHES, rpm: RPM_ARCHES, apk: APK_ARCHES, nix: NIX_SYSTEMS, scoop: SCOOP_ARCHES };
+export const NPM_PLATFORMS = ["linux-x64", "linux-arm64", "linux-arm", "linux-ia32", "linux-riscv64", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64", "win32-ia32"];
+export const PYPI_PLATFORMS = [
+  "manylinux_2_17_x86_64.musllinux_1_2_x86_64", "manylinux_2_17_aarch64.musllinux_1_2_aarch64",
+  "macosx_13_0_x86_64", "macosx_13_0_arm64", "win_amd64", "win_arm64", "win32",
+];
+export const OCI_PLATFORMS = ["amd64", "arm64"];
+const NATIVE_CHANNELS = ["npm", "pypi", "oci"];
+const CHANNELS = { apt: APT_ARCHES, rpm: RPM_ARCHES, apk: APK_ARCHES, nix: NIX_SYSTEMS, scoop: SCOOP_ARCHES,
+  npm: NPM_PLATFORMS, pypi: PYPI_PLATFORMS, oci: OCI_PLATFORMS };
 const SIMPLE_NAME = /^[A-Za-z0-9._-]+$/;
 const OWNER_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
@@ -30,7 +38,7 @@ export function validateCatalog(catalog) {
   if (!isPlainObject(catalog)) return ["catalog: must be an object"];
   checkKeys(catalog, ["schema_version", "project", "repo", "checksums", "channels"], "catalog", errors);
   if (catalog.schema_version !== 1) errors.push("catalog.schema_version: must be 1");
-  if (typeof catalog.project !== "string" || !SIMPLE_NAME.test(catalog.project)) errors.push("catalog.project: must be a simple name");
+  if (typeof catalog.project !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(catalog.project)) errors.push("catalog.project: must be a simple name");
   if (typeof catalog.repo !== "string" || !OWNER_REPO.test(catalog.repo)) errors.push("catalog.repo: must be owner/name");
   if (typeof catalog.checksums !== "string" || !SIMPLE_NAME.test(catalog.checksums)) errors.push("catalog.checksums: must be a simple file name");
   if (!isPlainObject(catalog.channels)) {
@@ -44,21 +52,32 @@ export function validateCatalog(catalog) {
   if (!("apt" in catalog.channels)) errors.push('catalog.channels: missing channel "apt"');
   for (const [name, arches] of Object.entries(CHANNELS)) {
     // Nix and Scoop release assets are named by platform only (sql-pipe-x86_64-linux), not by version.
-    const versionInName = name !== "nix" && name !== "scoop";
-    if (name in catalog.channels) validateChannel(catalog.channels[name], `catalog.channels.${name}`, arches, errors, versionInName);
+    const versionInName = !["nix", "scoop", ...NATIVE_CHANNELS].includes(name);
+    if (name in catalog.channels) validateChannel(catalog.channels[name], `catalog.channels.${name}`, arches, errors, versionInName, name);
   }
   return errors;
 }
 
-function validateChannel(channel, p, archList, errors, versionInName = true) {
+function validateChannel(channel, p, archList, errors, versionInName = true, name) {
   if (!isPlainObject(channel)) return errors.push(`${p}: must be an object`);
   // architectures is an optional explicit subset for this channel; absent means every architecture of the channel.
   // description and license are manifest text for destinations that need it (Scoop).
-  checkKeys(channel, ["repo", "package", "assets"], p, errors, ["architectures", "description", "license"]);
+  const required = ["repo", "package", "assets"];
+  const optional = ["architectures", "description", "license"];
+  if (NATIVE_CHANNELS.includes(name)) {
+    required.push("description", "license");
+    optional.splice(1, 2);
+    if (name === "npm") optional.push("author", "keywords");
+  }
+  checkKeys(channel, required, p, errors, optional);
   if (typeof channel.repo !== "string" || !OWNER_REPO.test(channel.repo)) errors.push(`${p}.repo: must be owner/name`);
-  if (typeof channel.package !== "string" || !SIMPLE_NAME.test(channel.package)) errors.push(`${p}.package: must be a simple name`);
+  const packagePattern = name === "npm" ? /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/ :
+    NATIVE_CHANNELS.includes(name) ? /^[a-z0-9][a-z0-9._-]*$/ : SIMPLE_NAME;
+  if (typeof channel.package !== "string" || !packagePattern.test(channel.package)) errors.push(`${p}.package: invalid package name`);
+  if ("author" in channel && (typeof channel.author !== "string" || !channel.author.trim())) errors.push(`${p}.author: must be a non-empty string`);
+  if ("keywords" in channel && (!Array.isArray(channel.keywords) || !channel.keywords.every(k => typeof k === "string" && k.trim()))) errors.push(`${p}.keywords: must be an array of non-empty strings`);
   for (const key of ["description", "license"]) {
-    if (key in channel && (typeof channel[key] !== "string" || channel[key].trim() === "")) errors.push(`${p}.${key}: must be a non-empty string`);
+    if (key in channel && (typeof channel[key] !== "string" || channel[key].trim() === "" || (NATIVE_CHANNELS.includes(name) && /[\r\n]/.test(channel[key])))) errors.push(`${p}.${key}: must be a non-empty string`);
   }
   if (!isPlainObject(channel.assets)) return errors.push(`${p}.assets: must be an object`);
   let arches = archList;

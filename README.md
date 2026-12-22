@@ -106,3 +106,54 @@ Remaining:
 - The publish step is a TOCTOU window between reading the state and writing: no regression test yet.
 - `--source github` is not exercised against the live API.
 - The real ghoten `.deb` files are not exercised by the e2e; the public release names were checked (`ghoten_1.13.1_{amd64,arm64}.deb`, `sha256sums.txt`).
+
+## Native npm, PyPI and OCI distribution
+
+Native applications already publish their executables and checksum file to GitHub.
+The catalog's optional `npm`, `pypi` and `oci` channels define package names,
+metadata and the mapping from target platform to immutable release asset.
+The executable name is `project`. Only platforms listed by the catalog are
+packaged; a missing or altered asset aborts before staging.
+
+```sh
+node scripts/native-package.mjs --catalog catalog/sql-pipe.json --channel npm \
+  --version X.Y.Z --source github --license /path/to/producer/LICENSE --out /tmp/npm-pkg
+node scripts/native-package.mjs --catalog catalog/sql-pipe.json --channel pypi \
+  --version X.Y.Z --source github --license /path/to/producer/LICENSE --out /tmp/wheels
+node scripts/native-package.mjs --catalog catalog/sql-pipe.json --channel oci \
+  --version X.Y.Z --source github --license /path/to/producer/LICENSE --out /tmp/image
+```
+
+The PyPI packager needs Python and `wheel==0.48.0`; no project-specific
+Python wrapper is required. OCI contexts use the shared scratch Dockerfile.
+The `--source <dir>` option uses a locally downloaded release and its
+checksum file. No channel publishes as part of staging.
+
+Project workflows call the shared composite action with a full commit SHA,
+after the GitHub release has been verified and published:
+
+```yaml
+- uses: vmvarela/package-distribution/.github/actions/prepare-native@FULL_COMMIT_SHA
+  with:
+    project: sql-pipe
+    channel: pypi
+    version: ${{ github.ref_name }}
+    out: wheels
+```
+
+The producer preserves the original Trusted Publishing identity: its npm
+job publishes the staged directory and its PyPI job publishes the wheels
+with the same OIDC workflow and environment. OCI uses the caller's
+`GITHUB_TOKEN` (`contents: read`, `packages: write`) when the action is
+called with `channel: oci` and `publish-oci: 'true'`. The package must be
+public before anonymous installation can be advertised. This keeps
+credentials and publication permissions in the respective producer, with
+catalog, verification, package creation and OCI publication code here.
+
+The `smoke-wheel` action exercises installation of a wheel containing the
+producer's CI binary without a registry or publish token. The central CI
+also verifies real release assets, tests the OCI image and rejects tampering.
+
+Existing external-repository receivers (APT, RPM, APK, Nix and Scoop) keep
+their independent dispatch architecture. No migration of those receivers or
+their state is included in this change.
