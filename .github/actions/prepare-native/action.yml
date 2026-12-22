@@ -1,0 +1,55 @@
+name: Prepare verified native distribution
+description: Consume a stable release and prepare a package from the central catalog
+inputs:
+  project:
+    description: Catalog project
+    required: true
+  channel:
+    description: npm, pypi or oci
+    required: true
+  version:
+    description: Stable release version or v-prefixed tag
+    required: true
+  out:
+    description: Empty output directory
+    required: true
+  license:
+    description: License in the producer's release checkout
+    default: LICENSE
+  publish-oci:
+    description: Build, test and push the staged OCI context
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 24
+        registry-url: ${{ inputs.channel == 'npm' && 'https://registry.npmjs.org' || '' }}
+        package-manager-cache: false
+    - if: inputs.channel == 'pypi'
+      uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - if: inputs.channel == 'pypi'
+      shell: bash
+      run: python -m pip install wheel==0.48.0
+    - name: Verify release and stage package
+      shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+        CHANNEL: ${{ inputs.channel }}
+        VERSION: ${{ inputs.version }}
+        OUTPUT: ${{ inputs.out }}
+        LICENSE_FILE: ${{ inputs.license }}
+      run: |
+        [[ "$PROJECT" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]
+        ROOT="$GITHUB_ACTION_PATH/../../.."
+        node "$ROOT/scripts/native-package.mjs" --catalog "$ROOT/catalog/$PROJECT.json" \
+          --channel "$CHANNEL" --version "${VERSION#v}" --source github --out "$OUTPUT" --license "$LICENSE_FILE"
+    - name: Build, test and publish OCI image
+      if: inputs.channel == 'oci' && inputs.publish-oci == 'true'
+      shell: bash
+      env:
+        OUTPUT: ${{ inputs.out }}
+      run: node "$GITHUB_ACTION_PATH/../../../scripts/native-oci-publish.mjs" "$OUTPUT"

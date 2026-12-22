@@ -50,6 +50,58 @@
         "32bit": "sql-pipe-x86-windows.exe",
         "arm64": "sql-pipe-aarch64-windows.exe"
       }
+    },
+    "npm": {
+      "repo": "vmvarela/sql-pipe",
+      "description": "Read CSV from stdin, query with SQL, write CSV to stdout",
+      "license": "MIT",
+      "package": "@vmvarela/sql-pipe",
+      "author": "vmvarela <vmvarela@gmail.com>",
+      "keywords": [
+        "csv",
+        "sql",
+        "cli",
+        "sqlite",
+        "etl",
+        "data"
+      ],
+      "assets": {
+        "linux-x64": "sql-pipe-x86_64-linux",
+        "linux-arm64": "sql-pipe-aarch64-linux",
+        "linux-arm": "sql-pipe-armv7-linux",
+        "linux-ia32": "sql-pipe-x86-linux",
+        "linux-riscv64": "sql-pipe-riscv64-linux",
+        "darwin-x64": "sql-pipe-x86_64-macos",
+        "darwin-arm64": "sql-pipe-aarch64-macos",
+        "win32-x64": "sql-pipe-x86_64-windows.exe",
+        "win32-arm64": "sql-pipe-aarch64-windows.exe",
+        "win32-ia32": "sql-pipe-x86-windows.exe"
+      }
+    },
+    "pypi": {
+      "repo": "vmvarela/sql-pipe",
+      "description": "Read CSV from stdin, query with SQL, write CSV to stdout",
+      "license": "MIT",
+      "package": "vmvarela-sql-pipe",
+      "assets": {
+        "manylinux_2_17_x86_64.musllinux_1_2_x86_64": "sql-pipe-x86_64-linux",
+        "manylinux_2_17_aarch64.musllinux_1_2_aarch64": "sql-pipe-aarch64-linux",
+        "macosx_13_0_x86_64": "sql-pipe-x86_64-macos",
+        "macosx_13_0_arm64": "sql-pipe-aarch64-macos",
+        "win_amd64": "sql-pipe-x86_64-windows.exe",
+        "win_arm64": "sql-pipe-aarch64-windows.exe",
+        "win32": "sql-pipe-x86-windows.exe"
+      }
+    },
+    "oci": {
+      "repo": "vmvarela/sql-pipe",
+      "description": "Read CSV from stdin, query with SQL, write CSV to stdout",
+      "license": "MIT",
+      "package": "sql-pipe",
+      "assets": {
+        "amd64": "sql-pipe-x86_64-linux",
+        "arm64": "sql-pipe-aarch64-linux"
+      }
     }
   }
 }

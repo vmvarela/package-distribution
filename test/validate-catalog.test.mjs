@@ -83,3 +83,16 @@ test("sql-pipe stays strict: a subset is not implied", () => {
   c.channels.apt.architectures = ["amd64"];
   assert.match(validateCatalog(c).join("\n"), /assets: unknown architecture "arm64"/);
 });
+
+test("native channels enforce package names and platform mappings", () => {
+  const c = clone();
+  c.channels.npm.package = "@bad/../evil";
+  c.channels.pypi.package = "bad name";
+  c.channels.oci.assets.arm64 = "../binary";
+  c.channels.pypi.description = "bad\nName: injected";
+  const errors = validateCatalog(c).join("\n");
+  assert.match(errors, /npm\.package: invalid package name/);
+  assert.match(errors, /pypi\.package: invalid package name/);
+  assert.match(errors, /oci\.assets\.arm64: must be a simple file name/);
+  assert.match(errors, /pypi\.description: must be a non-empty string/);
+});
