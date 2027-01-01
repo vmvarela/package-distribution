@@ -2,12 +2,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { parseVersion } from "./apt-publish.mjs";
+import { releaseTrack } from "./apt-publish.mjs";
 
 const context = process.argv[2];
 if (!context || !process.env.GH_TOKEN || !process.env.GITHUB_ACTOR) throw new Error("context, GH_TOKEN and GITHUB_ACTOR required");
 const meta = JSON.parse(readFileSync(join(context, "image.json"), "utf8"));
-parseVersion(meta.version);
+const track = releaseTrack(meta.version);
 if (!/^ghcr\.io\/[a-z0-9._-]+\/[a-z0-9._-]+$/.test(meta.image) ||
     !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(meta.repo) ||
     !Array.isArray(meta.platforms) || !meta.platforms.length ||
@@ -30,5 +30,7 @@ run("docker", ["buildx", "build", "--platform", meta.platforms.join(","), "--pus
   "--label", `org.opencontainers.image.source=https://github.com/${meta.repo}`,
   "--label", `org.opencontainers.image.version=${meta.version}`,
   "--label", `org.opencontainers.image.licenses=${meta.license}`, "--tag", tagged, context]);
-const latest = run("gh", ["api", `repos/${meta.repo}/releases/latest`, "--jq", ".tag_name"], { stdio: ["ignore", "pipe", "inherit"] });
-if (latest === `v${meta.version}`) run("docker", ["buildx", "imagetools", "create", "--tag", `${meta.image}:latest`, tagged]);
+if (track === "stable") {
+  const latest = run("gh", ["api", `repos/${meta.repo}/releases/latest`, "--jq", ".tag_name"], { stdio: ["ignore", "pipe", "inherit"] });
+  if (latest === `v${meta.version}`) run("docker", ["buildx", "imagetools", "create", "--tag", `${meta.image}:latest`, tagged]);
+}

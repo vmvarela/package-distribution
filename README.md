@@ -141,6 +141,22 @@ the union in `support/`; each wheel uses its `.dist-info/licenses/` and
 and accurate source, notices, license terms and relinking instructions. See
 `catalog/smbwebclient.json` for a statically linked dependency example.
 
+### Stable and testing tracks
+
+Stable versions (`X.Y.Z`) continue to use the configured distribution channels.
+Testing is opt-in via the catalog's top-level `"testing": ["oci"]`. Published
+GitHub prereleases with versions `X.Y.Z-alpha.N`, `X.Y.Z-beta.N` or `X.Y.Z-rc.N`
+are eligible only for listed destinations. The OCI action skips unconfigured
+testing releases without downloading assets or publishing anything; other
+receivers still reject prereleases. GitHub's prerelease flag must agree with
+the version, and drafts are never eligible.
+
+Both OCI tracks use the same asset verification, build and smoke test.
+Testing images receive only their exact version tag (for example
+`4.0.0-rc.3`); they never update `latest`. A stable release can update
+`latest` only if GitHub selects it as the latest stable release.
+No separate preview pipeline or repository is required.
+
 The PyPI packager needs Python and `wheel==0.48.0`; no project-specific
 Python wrapper is required. OCI contexts use the shared scratch Dockerfile.
 The `--source <dir>` option uses a locally downloaded release and its

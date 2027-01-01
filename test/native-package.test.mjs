@@ -6,7 +6,7 @@ import { mkdtemp, mkdir, readFile, readdir, readlink, rm, writeFile } from "node
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { stage } from "../scripts/native-package.mjs";
-import { sha256 } from "../scripts/apt-publish.mjs";
+import { sha256, releaseTrack, downloadRelease } from "../scripts/apt-publish.mjs";
 
 const catalog = JSON.parse(await readFile(new URL("../catalog/sql-pipe.json", import.meta.url), "utf8"));
 const version = "0.28.2";
@@ -148,3 +148,93 @@ for (const channel of ["npm", "pypi", "oci"]) {
     assert.ok(!existsSync(f.out));
   });
 }
+
+
+test("testing versions are explicit and cannot be mistaken for stable versions", () => {
+  assert.equal(releaseTrack("4.0.0"), "stable");
+  for (const suffix of ["alpha.1", "beta.2", "rc.3"]) assert.equal(releaseTrack(`4.0.0-${suffix}`), "testing");
+  for (const invalid of ["4.0.0-rc", "4.0.0-rc.01", "04.0.0-rc.1", "4.0.0-rc.9007199254740992", "4.0.0+build", "4.0.0/rc.1"]) {
+    assert.throws(() => releaseTrack(invalid));
+  }
+});
+
+test("testing OCI preserves the verified companion layout; other channels refuse", async t => {
+  const f = await companionFixture(t, "oci");
+  f.version = "4.0.0-rc.3";
+  await stage(f);
+  assert.equal(JSON.parse(await readFile(join(f.out, "image.json"))).version, f.version);
+  for (const arch of ["amd64", "arm64"]) {
+    assert.ok(existsSync(join(f.out, "support", arch, "usr/share/native-package/RELINK.md")));
+  }
+  for (const channelName of ["npm", "pypi"]) {
+    await assert.rejects(stage({ ...f, channelName }), /testing not configured/);
+  }
+  await assert.rejects(stage({ ...f, catalog }), /testing not configured/);
+});
+
+test("testing release metadata must match the requested tag and flag", async t => {
+  const version = "4.0.0-rc.3";
+  const valid = { draft: false, prerelease: true, tag_name: `v${version}`, assets: [] };
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  let release = valid;
+  globalThis.fetch = async () => new Response(JSON.stringify(release));
+  const args = { repo: "o/r", version, names: [], track: "testing" };
+  const dir = await downloadRelease(args);
+  await rm(dir, { recursive: true, force: true });
+  for (release of [{ ...valid, draft: true }, { ...valid, prerelease: false }, { ...valid, tag_name: "v4.0.0-rc.2" }]) {
+    await assert.rejects(downloadRelease(args), /draft or prerelease|not a published matching prerelease/);
+  }
+  await assert.rejects(downloadRelease({ ...args, track: "stable" }), /does not match track/);
+  await assert.rejects(downloadRelease({ ...args, version: "4.0.0" }), /does not match track/);
+});
+
+test("OCI CLI sets prepared output only for enabled testing releases", async t => {
+  const f = await companionFixture(t, "oci");
+  const output = join(f.sourceDir, "output");
+  const run = (project, source) => spawnSync(process.execPath, ["scripts/native-package.mjs", "--catalog", `catalog/${project}.json`,
+    "--channel", "oci", "--version", "4.0.0-rc.3", "--source", source,
+    "--out", f.out, "--license", f.licensePath], { encoding: "utf8", env: { ...process.env, GITHUB_OUTPUT: output } });
+  for (const project of ["sql-pipe", "ghoten"]) {
+    const skipped = run(project, "/does-not-exist");
+    assert.equal(skipped.status, 0, skipped.stderr);
+    assert.match(skipped.stdout, /Testing not configured/);
+    assert.ok(!existsSync(f.out) && !existsSync(output));
+  }
+  const prepared = run("smbwebclient", f.sourceDir);
+  assert.equal(prepared.status, 0, prepared.stderr);
+  assert.equal(await readFile(output, "utf8"), "prepared=true\n");
+  assert.equal(JSON.parse(await readFile(join(f.out, "image.json"))).version, "4.0.0-rc.3");
+});
+
+test("OCI publisher never promotes a testing image to latest", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "oci-publish-test-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const bin = join(dir, "bin");
+  await mkdir(bin);
+  for (const cmd of ["docker", "gh"]) {
+    await writeFile(join(bin, cmd), `#!/bin/sh
+echo "${cmd} $*" >> "$CALLS"
+if [ "$1" = login ]; then cat >/dev/null; fi
+if [ "${cmd}" = gh ]; then echo "$LATEST"; fi
+`, { mode: 0o755 });
+  }
+  for (const [version, latest, promote] of [
+    ["4.0.0-rc.3", "v4.0.0-rc.3", false], ["4.0.0", "v4.0.0", true], ["3.0.0", "v4.0.0", false],
+  ]) {
+    const calls = join(dir, "calls");
+    await writeFile(calls, "");
+    await writeFile(join(dir, "image.json"), JSON.stringify({
+      image: "ghcr.io/vmvarela/smbwebclient", repo: "vmvarela/smbwebclient", license: "MIT",
+      platforms: ["linux/amd64", "linux/arm64"], version,
+    }));
+    const r = spawnSync(process.execPath, ["scripts/native-oci-publish.mjs", dir], { encoding: "utf8", env: {
+      ...process.env, PATH: `${bin}:${process.env.PATH}`, GH_TOKEN: "dummy", GITHUB_ACTOR: "dummy", CALLS: calls, LATEST: latest,
+    }});
+    assert.equal(r.status, 0, r.stderr);
+    const log = await readFile(calls, "utf8");
+    assert.ok(log.includes(`--tag ghcr.io/vmvarela/smbwebclient:${version}`));
+    assert.equal(log.includes("gh api "), !version.includes("-rc."));
+    assert.equal(log.includes("imagetools create --tag ghcr.io/vmvarela/smbwebclient:latest"), promote);
+  }
+});

@@ -6,20 +6,20 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { EXIT, PublishError, downloadRelease, parseSha256Sums, parseVersion, sha256 } from "./apt-publish.mjs";
+import { EXIT, PublishError, downloadRelease, parseSha256Sums, releaseTrack, sha256 } from "./apt-publish.mjs";
 import { validateCatalog } from "./validate-catalog.mjs";
 
 const NATIVE = ["npm", "pypi", "oci"];
 const template = new URL("./templates/Dockerfile", import.meta.url);
 
 function validate(catalog, channelName, version) {
-  parseVersion(version);
+  const track = releaseTrack(version);
   const errors = validateCatalog(catalog);
   if (errors.length) throw new PublishError(errors.join("; "), EXIT.tool);
-  if (!NATIVE.includes(channelName) || !catalog.channels[channelName]) {
+  if (!NATIVE.includes(channelName) || (track === "stable" && !catalog.channels[channelName])) {
     throw new PublishError(`channel not configured: ${channelName}`, EXIT.tool);
   }
-  return catalog.channels[channelName];
+  return { channel: catalog.channels[channelName], track, enabled: track === "stable" || (catalog.testing ?? []).includes(channelName) };
 }
 
 function packagePlan(catalog, channel, version) {
@@ -150,7 +150,8 @@ async function ociContext(catalog, channel, version, out, licenses, assets, supp
 }
 
 export async function stage({ catalog, channelName, version, sourceDir, out, licensePath }) {
-  const channel = validate(catalog, channelName, version);
+  const { channel, enabled } = validate(catalog, channelName, version);
+  if (!enabled) throw new PublishError(`testing not configured: ${channelName}`, EXIT.tool);
   const plan = packagePlan(catalog, channel, version);
   const files = await verifiedAssets(catalog, sourceDir, plan.names);
   const select = names => new Map(names.map(name => [name, files.get(name)]));
@@ -182,12 +183,18 @@ export function parseArgs(argv, keys) {
 async function main(argv) {
   const a = parseArgs(argv, ["catalog", "channel", "version", "source", "out", "license"]);
   const catalog = JSON.parse(await readFile(a.catalog, "utf8"));
-  const channel = validate(catalog, a.channel, a.version);
+  const { channel, track, enabled } = validate(catalog, a.channel, a.version);
+  if (!enabled) {
+    if (a.channel !== "oci") throw new PublishError(`testing not configured: ${a.channel}`, EXIT.tool);
+    console.log(`Testing not configured for ${catalog.project}/${a.channel}; skipping.`);
+    return;
+  }
   const github = a.source === "github";
   const names = [catalog.checksums, ...packagePlan(catalog, channel, a.version).names];
-  const sourceDir = github ? await downloadRelease({ repo: catalog.repo, version: a.version, names }) : a.source;
+  const sourceDir = github ? await downloadRelease({ repo: catalog.repo, version: a.version, names, track }) : a.source;
   try {
     await stage({ catalog, channelName: a.channel, version: a.version, sourceDir, out: a.out, licensePath: a.license });
+    if (process.env.GITHUB_OUTPUT) await writeFile(process.env.GITHUB_OUTPUT, "prepared=true\n", { flag: "a" });
   } finally { if (github) await rm(sourceDir, { recursive: true, force: true }); }
 }
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
