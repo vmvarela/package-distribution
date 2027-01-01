@@ -96,3 +96,17 @@ test("native channels enforce package names and platform mappings", () => {
   assert.match(errors, /oci\.assets\.arm64: must be a simple file name/);
   assert.match(errors, /pypi\.description: must be a non-empty string/);
 });
+
+test("native support files cover every configured native binary and cannot escape staging", () => {
+  const c = JSON.parse(readFileSync(new URL("../catalog/smbwebclient.json", import.meta.url), "utf8"));
+  assert.deepEqual(validateCatalog(c), []);
+  const config = c.native_files;
+  config.licenses = ["../LICENSE"];
+  delete config.by_asset["smbwebclient-x86_64-linux"];
+  config.by_asset["unknown"] = [".."];
+  const errors = validateCatalog(c).join("\n");
+  assert.match(errors, /licenses: must contain safe file names/);
+  assert.match(errors, /missing binary "smbwebclient-x86_64-linux"/);
+  assert.match(errors, /unknown binary "unknown"/);
+  assert.match(errors, /by_asset\.unknown: must contain safe file names/);
+});

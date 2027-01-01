@@ -36,7 +36,7 @@ function checkKeys(obj, allowed, path, errors, optional = []) {
 export function validateCatalog(catalog) {
   const errors = [];
   if (!isPlainObject(catalog)) return ["catalog: must be an object"];
-  checkKeys(catalog, ["schema_version", "project", "repo", "checksums", "channels"], "catalog", errors);
+  checkKeys(catalog, ["schema_version", "project", "repo", "checksums", "channels"], "catalog", errors, ["native_files"]);
   if (catalog.schema_version !== 1) errors.push("catalog.schema_version: must be 1");
   if (typeof catalog.project !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(catalog.project)) errors.push("catalog.project: must be a simple name");
   if (typeof catalog.repo !== "string" || !OWNER_REPO.test(catalog.repo)) errors.push("catalog.repo: must be owner/name");
@@ -55,7 +55,41 @@ export function validateCatalog(catalog) {
     const versionInName = !["nix", "scoop", ...NATIVE_CHANNELS].includes(name);
     if (name in catalog.channels) validateChannel(catalog.channels[name], `catalog.channels.${name}`, arches, errors, versionInName, name);
   }
+  if ("native_files" in catalog) validateNativeFiles(catalog, errors);
   return errors;
+}
+
+function validateNativeFiles(catalog, errors) {
+  const p = "catalog.native_files";
+  const files = catalog.native_files;
+  if (!isPlainObject(files)) return errors.push(`${p}: must be an object`);
+  checkKeys(files, [], p, errors, ["licenses", "common", "by_asset"]);
+  const checkNames = (names, path) => {
+    if (!Array.isArray(names) || !names.length || !names.every(n =>
+      typeof n === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(n) && !n.endsWith(".") && n.toUpperCase() !== "LICENSE")) {
+      errors.push(`${path}: must contain safe file names other than LICENSE`);
+      return;
+    }
+    if (new Set(names.map(n => n.toUpperCase())).size !== names.length) errors.push(`${path}: duplicate file name`);
+  };
+  for (const key of ["licenses", "common"]) if (key in files) checkNames(files[key], `${p}.${key}`);
+  const common = [...(Array.isArray(files.licenses) ? files.licenses : []), ...(Array.isArray(files.common) ? files.common : [])];
+  const checkCollisions = (names, path) => {
+    const strings = names.filter(n => typeof n === "string");
+    if (new Set(strings.map(n => n.toUpperCase())).size !== strings.length) errors.push(`${path}: overlapping file names`);
+  };
+  checkCollisions(common, p);
+  if ("by_asset" in files) {
+    if (!isPlainObject(files.by_asset)) return errors.push(`${p}.by_asset: must be an object`);
+    const binaries = new Set(NATIVE_CHANNELS.flatMap(n => Object.values(catalog.channels[n]?.assets ?? {})));
+    for (const name of Object.keys(files.by_asset)) {
+      if (!binaries.has(name)) errors.push(`${p}.by_asset: unknown binary "${name}"`);
+      checkNames(files.by_asset[name], `${p}.by_asset.${name}`);
+      if (Array.isArray(files.by_asset[name])) checkCollisions([...common, ...files.by_asset[name]], `${p}.by_asset.${name}`);
+    }
+    for (const name of binaries) if (!Object.hasOwn(files.by_asset, name)) errors.push(`${p}.by_asset: missing binary "${name}"`);
+    checkCollisions([...new Set([...common, ...Object.values(files.by_asset).filter(Array.isArray).flat()])], p);
+  }
 }
 
 function validateChannel(channel, p, archList, errors, versionInName = true, name) {

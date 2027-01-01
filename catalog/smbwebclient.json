@@ -59,7 +59,7 @@
     "npm": {
       "repo": "vmvarela/smbwebclient",
       "description": "Web-based SMB/CIFS file browser on loopback",
-      "license": "MIT",
+      "license": "MIT AND LGPL-2.1-or-later",
       "package": "@vmvarela/smbwebclient",
       "author": "vmvarela <vmvarela@gmail.com>",
       "keywords": [
@@ -91,7 +91,7 @@
     "pypi": {
       "repo": "vmvarela/smbwebclient",
       "description": "Web-based SMB/CIFS file browser on loopback",
-      "license": "MIT",
+      "license": "MIT AND LGPL-2.1-or-later",
       "package": "vmvarela-smbwebclient",
       "architectures": [
         "manylinux_2_17_x86_64.musllinux_1_2_x86_64",
@@ -113,12 +113,52 @@
     "oci": {
       "repo": "vmvarela/smbwebclient",
       "description": "Web-based SMB/CIFS file browser on loopback",
-      "license": "MIT",
+      "license": "MIT AND LGPL-2.1-or-later",
       "package": "smbwebclient",
       "assets": {
         "amd64": "smbwebclient-x86_64-linux",
         "arm64": "smbwebclient-aarch64-linux"
       }
+    }
+  },
+  "native_files": {
+    "licenses": [
+      "LICENCE-LGPL-2.1.txt",
+      "NOTICE-LGPL.txt"
+    ],
+    "common": [
+      "libsmb2-source.tar.gz",
+      "RELINK.md"
+    ],
+    "by_asset": {
+      "smbwebclient-x86_64-linux": [
+        "smbwebclient-x86_64-linux.o",
+        "libsmb2-x86_64-linux.a"
+      ],
+      "smbwebclient-aarch64-linux": [
+        "smbwebclient-aarch64-linux.o",
+        "libsmb2-aarch64-linux.a"
+      ],
+      "smbwebclient-riscv64-linux": [
+        "smbwebclient-riscv64-linux.o",
+        "libsmb2-riscv64-linux.a"
+      ],
+      "smbwebclient-x86_64-macos": [
+        "smbwebclient-x86_64-macos.o",
+        "libsmb2-x86_64-macos.a"
+      ],
+      "smbwebclient-aarch64-macos": [
+        "smbwebclient-aarch64-macos.o",
+        "libsmb2-aarch64-macos.a"
+      ],
+      "smbwebclient-x86_64-windows.exe": [
+        "smbwebclient-x86_64-windows.a",
+        "libsmb2-x86_64-windows.a"
+      ],
+      "smbwebclient-aarch64-windows.exe": [
+        "smbwebclient-aarch64-windows.a",
+        "libsmb2-aarch64-windows.a"
+      ]
     }
   }
 }
