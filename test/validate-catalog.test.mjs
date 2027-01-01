@@ -110,3 +110,17 @@ test("native support files cover every configured native binary and cannot escap
   assert.match(errors, /unknown binary "unknown"/);
   assert.match(errors, /by_asset\.unknown: must contain safe file names/);
 });
+
+
+test("testing is opt-in and accepts only configured destinations with preview support", () => {
+  const c = clone();
+  c.testing = ["oci"];
+  assert.deepEqual(validateCatalog(c), []);
+  for (const testing of ["oci", ["npm"], ["apt"], ["oci", "oci"]]) {
+    c.testing = testing;
+    assert.match(validateCatalog(c).join("\n"), /catalog.testing/);
+  }
+  c.testing = ["oci"];
+  delete c.channels.oci;
+  assert.match(validateCatalog(c).join("\n"), /catalog.testing/);
+});

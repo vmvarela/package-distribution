@@ -47,6 +47,16 @@ export function parseVersion(version) {
   return parts;
 }
 
+// Release tracks are independent of the destination package format.
+export function releaseTrack(version) {
+  const match = /^(.+)-(alpha|beta|rc)\.(0|[1-9]\d*)$/.exec(version);
+  parseVersion(match ? match[1] : version);
+  if (match && Number(match[3]) > Number.MAX_SAFE_INTEGER) {
+    throw new PublishError("invalid prerelease number", EXIT.tool);
+  }
+  return match ? "testing" : "stable";
+}
+
 export function compareVersions(a, b) {
   const x = parseVersion(a);
   const y = parseVersion(b);
@@ -347,10 +357,16 @@ export async function publish({ catalog, version, sourceDir, out, stateDir, rele
   return { action, version };
 }
 
-export async function downloadRelease({ repo, version, names }) {
+export async function downloadRelease({ repo, version, names, track = "stable" }) {
+  if (releaseTrack(version) !== track) throw new PublishError("release version does not match track", EXIT.verify);
   const api = `https://api.github.com/repos/${repo}/releases/tags/v${version}`;
   const release = await fetchJson(api);
-  if (release.draft || release.prerelease) throw new PublishError(`release v${version} is a draft or prerelease`, EXIT.verify);
+  if (release.draft || (track === "stable" && release.prerelease)) {
+    throw new PublishError(`release v${version} is a draft or prerelease`, EXIT.verify);
+  }
+  if (track === "testing" && (release.draft !== false || release.prerelease !== true || release.tag_name !== `v${version}`)) {
+    throw new PublishError(`release v${version} is not a published matching prerelease`, EXIT.verify);
+  }
   const dir = await mkdtemp(join(tmpdir(), "apt-publish-"));
   try {
     for (const name of names) {

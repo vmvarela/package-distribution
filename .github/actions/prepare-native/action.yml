@@ -1,5 +1,5 @@
 name: Prepare verified native distribution
-description: Consume a stable release and prepare a package from the central catalog
+description: Consume an eligible release and prepare a package from the central catalog
 inputs:
   project:
     description: Catalog project
@@ -8,7 +8,7 @@ inputs:
     description: npm, pypi or oci
     required: true
   version:
-    description: Stable release version or v-prefixed tag
+    description: Release version or v-prefixed tag
     required: true
   out:
     description: Empty output directory
@@ -35,6 +35,7 @@ runs:
       shell: bash
       run: python -m pip install wheel==0.48.0
     - name: Verify release and stage package
+      id: stage
       shell: bash
       env:
         PROJECT: ${{ inputs.project }}
@@ -48,7 +49,7 @@ runs:
         node "$ROOT/scripts/native-package.mjs" --catalog "$ROOT/catalog/$PROJECT.json" \
           --channel "$CHANNEL" --version "${VERSION#v}" --source github --out "$OUTPUT" --license "$LICENSE_FILE"
     - name: Build, test and publish OCI image
-      if: inputs.channel == 'oci' && inputs.publish-oci == 'true'
+      if: inputs.channel == 'oci' && inputs.publish-oci == 'true' && steps.stage.outputs.prepared == 'true'
       shell: bash
       env:
         OUTPUT: ${{ inputs.out }}

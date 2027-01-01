@@ -36,7 +36,7 @@ function checkKeys(obj, allowed, path, errors, optional = []) {
 export function validateCatalog(catalog) {
   const errors = [];
   if (!isPlainObject(catalog)) return ["catalog: must be an object"];
-  checkKeys(catalog, ["schema_version", "project", "repo", "checksums", "channels"], "catalog", errors, ["native_files"]);
+  checkKeys(catalog, ["schema_version", "project", "repo", "checksums", "channels"], "catalog", errors, ["native_files", "testing"]);
   if (catalog.schema_version !== 1) errors.push("catalog.schema_version: must be 1");
   if (typeof catalog.project !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(catalog.project)) errors.push("catalog.project: must be a simple name");
   if (typeof catalog.repo !== "string" || !OWNER_REPO.test(catalog.repo)) errors.push("catalog.repo: must be owner/name");
@@ -54,6 +54,11 @@ export function validateCatalog(catalog) {
     // Nix and Scoop release assets are named by platform only (sql-pipe-x86_64-linux), not by version.
     const versionInName = !["nix", "scoop", ...NATIVE_CHANNELS].includes(name);
     if (name in catalog.channels) validateChannel(catalog.channels[name], `catalog.channels.${name}`, arches, errors, versionInName, name);
+  }
+  if ("testing" in catalog && (!Array.isArray(catalog.testing) ||
+      new Set(catalog.testing).size !== catalog.testing.length ||
+      catalog.testing.some(name => name !== "oci" || !Object.hasOwn(catalog.channels, name)))) {
+    errors.push("catalog.testing: must list unique configured channels supporting testing (oci)");
   }
   if ("native_files" in catalog) validateNativeFiles(catalog, errors);
   return errors;

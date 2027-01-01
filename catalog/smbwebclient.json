@@ -121,6 +121,7 @@
       }
     }
   },
+  "testing": ["oci"],
   "native_files": {
     "licenses": [
       "LICENCE-LGPL-2.1.txt",
