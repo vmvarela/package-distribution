@@ -5,7 +5,7 @@ FROM scratch
 ARG TARGETARCH
 COPY binaries/${TARGETARCH}/ /usr/local/bin/
 COPY --from=certificates /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY LICENSE /LICENSE
+COPY support/${TARGETARCH}/ /
 COPY --from=certificates --chmod=1777 /runtime-tmp/ /tmp/
 WORKDIR /tmp
 USER 65532:65532

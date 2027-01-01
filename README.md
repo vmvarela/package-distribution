@@ -124,6 +124,23 @@ node scripts/native-package.mjs --catalog catalog/sql-pipe.json --channel oci \
   --version X.Y.Z --source github --license /path/to/producer/LICENSE --out /tmp/image
 ```
 
+Projects that need to distribute additional notices, source code or relinking
+material can configure the optional top-level `native_files` mapping:
+
+- `licenses`: supplemental license and notice assets.
+- `common`: shared companion assets for every packaged executable.
+- `by_asset`: companion assets keyed by the exact binary asset name or
+  template used in the native channels. If configured, every native binary
+  must have an entry.
+
+All names must be safe flat release asset names. Every configured file must
+be present and match the release checksums before staging starts. npm carries
+the union in `support/`; each wheel uses its `.dist-info/licenses/` and
+`share/<project>/`; each OCI platform copies its files to
+`/usr/share/native-package/`. The producer remains responsible for complete
+and accurate source, notices, license terms and relinking instructions. See
+`catalog/smbwebclient.json` for a statically linked dependency example.
+
 The PyPI packager needs Python and `wheel==0.48.0`; no project-specific
 Python wrapper is required. OCI contexts use the shared scratch Dockerfile.
 The `--source <dir>` option uses a locally downloaded release and its
@@ -151,7 +168,8 @@ credentials and publication permissions in the respective producer, with
 catalog, verification, package creation and OCI publication code here.
 
 The `smoke-wheel` action exercises installation of a wheel containing the
-producer's CI binary without a registry or publish token. The central CI
+producer's CI binary without a registry or publish token; it does not have
+release companions, which are covered separately by the native-package tests. The central CI
 also verifies real release assets, tests the OCI image and rejects tampering.
 
 Existing external-repository receivers (APT, RPM, APK, Nix and Scoop) keep

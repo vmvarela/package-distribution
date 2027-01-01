@@ -7,6 +7,9 @@ import { sha256 } from "./apt-publish.mjs";
 import { parseArgs, stage } from "./native-package.mjs";
 const args = parseArgs(process.argv.slice(2), ["catalog", "binary", "license"]);
 const catalog = JSON.parse(await readFile(args.catalog, "utf8"));
+// This smoke test has only a CI executable, not release companion assets.
+// The production staging path never removes catalog requirements.
+delete catalog.native_files;
 const channel = catalog.channels.pypi;
 const platforms = {
   "linux-x64": "manylinux_2_17_x86_64.musllinux_1_2_x86_64",
