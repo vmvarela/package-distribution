@@ -21,7 +21,7 @@ mkdir -p "$WORK/src"
 cp -R "$RPMS/sql-pipe" "$RPMS/damas" "$WORK/src/"
 
 docker run --rm -i --platform "$PLATFORM" \
-  -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+  -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e GH_TOKEN="${GH_TOKEN:-}" \
   -v "$ROOT:/work/repo:ro" \
   -v "$WORK:/work/data" \
   "$IMAGE" bash -s <<'CONTAINER'
