@@ -56,8 +56,10 @@ const compareVersions = (a, b) => {
 };
 
 const sameArches = (state, candidates) => {
-  const arches = Object.keys(state.architectures ?? {});
-  return arches.length === candidates.size && [...candidates].every(([arch, c]) => state.architectures[arch]?.sha256 === c.sha256);
+  return [...candidates].every(([arch, c]) => {
+    const current = state.architectures[arch];
+    return current?.version === c.version && current.sha256 === c.sha256 && current.asset === c.asset;
+  });
 };
 
 // The manifest is generated, never hand-edited: same key order as the files it replaces, so a publish
@@ -137,6 +139,9 @@ export async function publish({ catalog, version, sourceDir, out, stateDir, arch
   if (state && !force) {
     for (const [arch, cand] of candidates) {
       const current = state.architectures?.[arch];
+      if (current?.version === cand.version && current.sha256 !== cand.sha256) {
+        throw new PublishError(`same version has different content for ${arch}`, EXIT.version);
+      }
       if (current && compareVersions(cand.version, current.version) < 0) {
         throw new PublishError(`refusing to downgrade ${arch}: ${cand.version} is older than published ${current.version}`, EXIT.version);
       }

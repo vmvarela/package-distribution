@@ -27,6 +27,10 @@ jobs:
           bash -n scripts/*.sh
       - name: Catalog unit tests
         run: node --test test/validate-catalog.test.mjs test/resolve-update.test.mjs
+      - name: Receiver v2 integration fixture (no skips)
+        env:
+          APT_PUBLISH_TEST_REQUIRE_TOOLS: "1"
+        run: node --test test/receiver-v2.test.mjs
       - name: Validate catalog
         run: node scripts/validate-catalog.mjs catalog/*.json
       - name: APT publisher tests (no skips)
