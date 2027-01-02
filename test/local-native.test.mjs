@@ -15,6 +15,7 @@ test("local npm plan, publish, and retry use the same staged package, no dispatc
   }},channel:"npm",version:"1.2.3",track:"stable",checksumSHA256:"a".repeat(64),catalogSHA256:"b".repeat(64)};
   let remote=null,publishes=0;
   const opts={
+    registryFetch:async()=>new Response(null,{status:404}),
     download:async()=>{const d=await mkdtemp(join(tmpdir(),"source-"));let sums="";for(const [n,b] of [["widget-linux-amd64","fixture"],["LICENSE","MIT"]]){await writeFile(join(d,n),b);sums+=sha256(b)+"  "+n+"\n";}await writeFile(join(d,"sha256sums.txt"),sums);return d;},
     execute:(exe,args,env)=>{
       assert.equal(exe,"npm");
@@ -25,6 +26,7 @@ test("local npm plan, publish, and retry use the same staged package, no dispatc
   };
   assert.equal(await publishLocalRegistry(plan,"plan",root,opts),"pending");
   assert.equal(publishes,0);
+  await assert.rejects(publishLocalRegistry(plan,"plan",root,{...opts,registryFetch:async()=>Response.json({"dist-tags":{latest:"2.0.0"}})}),/downgrade/);
   assert.equal(await publishLocalRegistry(plan,"apply",root,opts),"recorded");
   assert.equal(await publishLocalRegistry(plan,"apply",root,opts),"recorded");
   assert.equal(await publishLocalRegistry(plan,"status",root,opts),"recorded");
@@ -43,7 +45,7 @@ test("local PyPI resumes a partial upload without replacing any verified wheel",
     pypi:{repo:"owner/widget",package:"widget",assets:{"win_amd64":"widget-windows-amd64.exe"},architectures:["win_amd64"],description:"Fixture",license:"MIT"}
   }},channel:"pypi",version:"1.2.3",track:"stable",checksumSHA256:"a".repeat(64),catalogSHA256:"b".repeat(64)};
   let uploads=0,complete=false;
-  const opts={download:()=>mkdtemp(join(tmpdir(),"source-")),make:async({out})=>{await mkdir(out);await writeFile(join(out,"one.whl"),"one");await writeFile(join(out,"two.whl"),"two");},
+  const opts={registryFetch:async()=>new Response(null,{status:404}),download:()=>mkdtemp(join(tmpdir(),"source-")),make:async({out})=>{await mkdir(out);await writeFile(join(out,"one.whl"),"one");await writeFile(join(out,"two.whl"),"two");},
     execute:(exe,args)=>{assert.equal(exe,process.env.PYTHON||"python3");assert.ok(args.includes("--skip-existing"));assert.ok(args.includes("--repository-url=https://upload.pypi.org/legacy/"));uploads++;complete=true;},
     inspect:async(_,__,___,expected)=>{assert.equal(expected.files["one.whl"],sha256("one"));return complete;}
   };
