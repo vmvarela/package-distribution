@@ -51,6 +51,47 @@ are uploaded by simulation. Local tests also exercise altered checksum
 manifest rejection and the real signed APT fixture in hosted CI. CI never
 publishes to user repositories or registries.
 
+## Native registry receiver v2 (opt-in)
+
+The `scripts/templates/native-receiver.yml` is installed once as a **direct**
+`.github/workflows/update-native.yml` workflow in the distributor repository.
+Its shared `native-stage-v2.yml` job uses the same native package scripts,
+downloaded checksum snapshot and exact verified LICENSE. All configured
+supplemental notices, source and per-target relinking objects are verified
+and retained. The candidate archive preserves executables and symlinks.
+
+The npm and PyPI publication jobs run in the direct workflow, not a called
+workflow: PyPI Trusted Publishing currently does not support a reusable
+publisher workflow ([official documentation](https://docs.pypi.org/trusted-publishers/troubleshooting/#reusable-workflows-on-github)),
+and npm's trusted publisher is matched to the calling workflow. Register
+the distributor repository, `update-native.yml` and the respective
+`npm` / `pypi` environment once per package with the registry. Never
+copy persistent publication tokens into producing projects.
+
+For public registry packages, compare npm tarball integrity and PyPI
+wheel filenames and hashes before publishing. A matching existing release
+is a no-op; a conflicting or yanked file fails. A partial PyPI upload can
+resume only if every existing file matches. Verify the resulting registry
+state before recording its digest. Native staging fixes ZIP timestamps so
+a repeat produces identical wheel bytes.
+
+OCI uses the existing OCI publisher, with an opt-in immutable checksum and
+catalog binding attached to the index. Inspect the exact version before
+pushing, reject already-existing unbound/conflicting versions, and
+reconcile only the digest of the verified version. Stable `latest`
+promotion remains gated by GitHub's latest stable release; testing and
+unstable versions never modify it. Grant the distributor repository write
+access to the GHCR package once if it is linked to another repo.
+
+The registry envelope is sent via `distribute-native`; it identifies one
+channel, source, version and track, exact checksums and catalog. Only
+stable npm/PyPI and stable/testing/unstable OCI are supported here.
+Receipt state records the actual verified registry bytes under
+`state/native/<channel>/<project>/<version>.json`. A successful workflow
+dispatch or staging is not publication. No CI simulation publishes or
+creates an external package; hosted simulation uses the actual reusable
+stage for npm, PyPI and OCI with isolated binary/LICENSE/relink fixtures.
+
 ## APT receiver (local)
 
 `scripts/apt-publish.mjs` builds a signed APT site for one catalog entry from a verified stable release. It verifies every asset against the checksum file and the `.deb` control metadata before writing anything, keeps the current and previous version per package and architecture in the pool, and writes the site to `--out`, with a `.complete` marker last. The index lists only the newest version of each package and architecture. Publication to the destination is outside this script.

@@ -1,0 +1,176 @@
+# gh-distribution-native-contract: v2
+name: Distribute native packages
+on:
+  repository_dispatch:
+    types: [distribute-native]
+env:
+  PACKAGE_DISTRIBUTION_SHA: __PUBLISHER_SHA__
+  NATIVE_DISTRIBUTION_CONTRACT: v2
+permissions:
+  contents: read
+concurrency:
+  group: native-distribution
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    uses: vmvarela/package-distribution/.github/workflows/native-stage-v2.yml@__PUBLISHER_SHA__
+    with:
+      publisher_sha: __PUBLISHER_SHA__
+      actor: __ACTOR__
+      channel: ${{ github.event.client_payload.channel }}
+      track: ${{ github.event.client_payload.track }}
+  npm:
+    needs: stage
+    if: github.event.client_payload.channel == 'npm'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: vmvarela/package-distribution
+          ref: ${{ env.PACKAGE_DISTRIBUTION_SHA }}
+          path: publisher
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: native-candidate
+      - run: |
+          mkdir handoff
+          tar -xzf native-candidate.tar.gz -C handoff
+          npm pack ./handoff/candidate --ignore-scripts --pack-destination handoff
+      - id: registry
+        run: node publisher/scripts/native-registry.mjs check handoff
+      - if: steps.registry.outputs.pending == 'true'
+        run: npm publish handoff/*.tgz --ignore-scripts --provenance --access public
+      - run: node publisher/scripts/native-registry.mjs verify handoff
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-receipt
+          path: handoff/receipt/state.json
+  pypi:
+    needs: stage
+    if: github.event.client_payload.channel == 'pypi'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: vmvarela/package-distribution
+          ref: ${{ env.PACKAGE_DISTRIBUTION_SHA }}
+          path: publisher
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: native-candidate
+      - run: mkdir handoff && tar -xzf native-candidate.tar.gz -C handoff
+      - id: registry
+        run: node publisher/scripts/native-registry.mjs check handoff
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        if: steps.registry.outputs.pending == 'true'
+        with:
+          packages-dir: handoff/candidate/
+          skip-existing: true
+      - run: node publisher/scripts/native-registry.mjs verify handoff
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-receipt
+          path: handoff/receipt/state.json
+  oci:
+    needs: stage
+    if: github.event.client_payload.channel == 'oci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: vmvarela/package-distribution
+          ref: ${{ env.PACKAGE_DISTRIBUTION_SHA }}
+          path: publisher
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: native-candidate
+      - run: mkdir handoff && tar -xzf native-candidate.tar.gz -C handoff
+      - id: registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISTRIBUTION_CHECKSUMS_SHA256: ${{ needs.stage.outputs.checksums_sha256 }}
+          DISTRIBUTION_CATALOG_SHA256: ${{ needs.stage.outputs.catalog_sha256 }}
+        run: node publisher/scripts/native-oci-publish.mjs handoff/candidate
+      - env:
+          DIGEST: ${{ steps.registry.outputs.digest }}
+        run: node publisher/scripts/native-registry.mjs verify handoff "$DIGEST"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-receipt
+          path: handoff/receipt/state.json
+  record:
+    needs: [stage, npm, pypi, oci]
+    if: ${{ always() && needs.stage.result == 'success' && (needs.npm.result == 'success' || needs.pypi.result == 'success' || needs.oci.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: native-receipt
+          path: receipt
+      - name: Verify and record exact registry state
+        env:
+          PROJECT: ${{ needs.stage.outputs.project }}
+          VERSION: ${{ needs.stage.outputs.version }}
+          SOURCE: ${{ needs.stage.outputs.source_repo }}
+          REGISTRY: ${{ needs.stage.outputs.registry }}
+          CHANNEL: ${{ github.event.client_payload.channel }}
+          TRACK: ${{ github.event.client_payload.track }}
+          CHECKSUMS_SHA256: ${{ needs.stage.outputs.checksums_sha256 }}
+          CATALOG_SHA256: ${{ needs.stage.outputs.catalog_sha256 }}
+        run: |
+          set -euo pipefail
+          jq -e --arg project "$PROJECT" --arg version "$VERSION" --arg source "$SOURCE" \
+            --arg registry "$REGISTRY" --arg channel "$CHANNEL" --arg track "$TRACK" \
+            --arg checksums "$CHECKSUMS_SHA256" --arg catalog "$CATALOG_SHA256" '
+            .schema_version == 1 and .project == $project and .version == $version and
+            .source == $source and .registry == $registry and .channel == $channel and .track == $track and
+            .checksums_sha256 == $checksums and .catalog_sha256 == $catalog
+          ' receipt/state.json
+          dir="state/native/$CHANNEL/$PROJECT"
+          mkdir -p "$dir"
+          path="$dir/$VERSION.json"
+          if [ -f "$path" ]; then
+            cmp "$path" receipt/state.json
+            exit 0
+          fi
+          cp receipt/state.json "$path"
+          git add "$path"
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "Record verified native package"
+          git push origin HEAD
+

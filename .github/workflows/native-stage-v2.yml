@@ -1,0 +1,115 @@
+# gh-distribution-native-stage: v2
+name: Stage a verified native package
+on:
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        required: true
+      track:
+        type: string
+        required: true
+      actor:
+        type: string
+        required: true
+      publisher_sha:
+        type: string
+        required: true
+      simulate:
+        type: boolean
+        default: false
+    outputs:
+      project:
+        value: ${{ jobs.stage.outputs.project }}
+      source_repo:
+        value: ${{ jobs.stage.outputs.source_repo }}
+      registry:
+        value: ${{ jobs.stage.outputs.registry }}
+      version:
+        value: ${{ jobs.stage.outputs.version }}
+      checksums_sha256:
+        value: ${{ jobs.stage.outputs.checksums_sha256 }}
+      catalog_sha256:
+        value: ${{ jobs.stage.outputs.catalog_sha256 }}
+permissions:
+  contents: read
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      project: ${{ steps.envelope.outputs.project }}
+      source_repo: ${{ steps.envelope.outputs.source_repo }}
+      registry: ${{ steps.envelope.outputs.registry }}
+      version: ${{ steps.envelope.outputs.version }}
+      checksums_sha256: ${{ steps.envelope.outputs.checksums_sha256 }}
+      catalog_sha256: ${{ steps.envelope.outputs.catalog_sha256 }}
+    steps:
+      - name: Validate publisher pin
+        env:
+          PIN: ${{ inputs.publisher_sha }}
+        run: '[[ "$PIN" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: vmvarela/package-distribution
+          ref: ${{ inputs.publisher_sha }}
+          path: publisher
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        if: inputs.channel == 'pypi'
+        with:
+          python-version: '3.13'
+      - if: inputs.channel == 'pypi'
+        run: python -m pip install wheel==0.48.0
+      - name: Validate release, LICENSE and catalog envelope
+        id: envelope
+        env:
+          RECEIVER_ACTOR: ${{ inputs.actor }}
+          RECEIVER_CHANNEL: ${{ inputs.channel }}
+          RECEIVER_TRACK: ${{ inputs.track }}
+          RECEIVER_SIMULATE: ${{ inputs.simulate }}
+          GH_TOKEN: ${{ github.token }}
+          CATALOG_FILE: ${{ runner.temp }}/native-catalog.json
+          NATIVE_PLAN_FILE: ${{ runner.temp }}/native-plan.json
+        run: |
+          set -euo pipefail
+          node publisher/scripts/receiver-v2.mjs
+      - name: Stage native package with existing publisher
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          VERSION: ${{ steps.envelope.outputs.version }}
+          SOURCE_DIR: ${{ steps.envelope.outputs.source }}
+          SOURCE_DATE_EPOCH: "315532800"
+        run: |
+          set -euo pipefail
+          case "$CHANNEL" in npm|pypi|oci) ;; *) exit 1 ;; esac
+          mkdir handoff
+          cp "$RUNNER_TEMP/native-plan.json" handoff/plan.json
+          node publisher/scripts/native-package.mjs --catalog "$RUNNER_TEMP/native-catalog.json" \
+            --channel "$CHANNEL" --version "$VERSION" --source "$SOURCE_DIR" \
+            --out handoff/candidate --license "$SOURCE_DIR/LICENSE"
+      - name: Verify isolated simulation outputs
+        if: inputs.simulate
+        env:
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          case "$CHANNEL" in
+            npm) test -f handoff/candidate/package.json; test -f handoff/candidate/support/relink.o ;;
+            pypi) python -m zipfile -l handoff/candidate/*.whl | grep -q relink.o ;;
+            oci) test -f handoff/candidate/image.json; test -f handoff/candidate/support/amd64/usr/share/native-package/relink.o ;;
+            *) exit 1 ;;
+          esac
+      - name: Preserve executables and symlinks in native handoff
+        if: ${{ !inputs.simulate }}
+        run: tar -czf native-candidate.tar.gz -C handoff candidate plan.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !inputs.simulate }}
+        with:
+          name: native-candidate
+          path: native-candidate.tar.gz
+          retention-days: 1
+
