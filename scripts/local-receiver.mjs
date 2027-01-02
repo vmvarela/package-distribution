@@ -37,7 +37,7 @@ function makeSigned(channel,work,source,force,version){
   const required=apk?["APK_SIGNING_KEY","APK_SIGNING_KEY_PUB"]:["GPG_SIGNING_KEY","GPG_KEY_ID"];
   for(const name of required)if(!process.env[name])throw new Error("missing local signing credential: "+name);
   const image=apk?"alpine:3.24":channel==="rpm"?"fedora:44":"debian:trixie-slim";
-  const install=apk?"apk add --no-cache nodejs apk-tools abuild openssl tar":channel==="rpm"?"dnf install -y nodejs rpm createrepo_c gnupg2 && ln -sf /usr/bin/gpg /usr/bin/gpg2":"apt-get update -qq && apt-get install -y --no-install-recommends nodejs dpkg-dev gnupg";
+  const install=apk?"apk add --no-cache nodejs apk-tools abuild openssl tar":channel==="rpm"?"dnf install -y nodejs rpm rpm-sign createrepo_c gnupg2":"apt-get update -qq && apt-get install -y --no-install-recommends nodejs dpkg-dev gnupg";
   // Mount only temporary state and verified source; never mount the host home or Docker socket.
   const sh=install+"; "+(apk?"":"printf '%s\\n' \"$GPG_SIGNING_KEY\" | gpg --batch --import; ")+
     'set -- --catalog /work/catalog.json --version "$VERSION" --source /source --out /work/candidate --state /work/repo/state; if [ "$FORCE" = yes ]; then set -- "$@" --force; fi; '+

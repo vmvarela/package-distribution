@@ -110,6 +110,7 @@ export async function publishLocalRegistry(plan, command, root, { download=downl
       return "recorded";
     }
     process.env.SOURCE_DATE_EPOCH="315532800";
+    if(channel==="pypi")process.env.PYTHON??="python3";
     await make({catalog,channelName:channel,version,sourceDir:source,out:candidate,licensePath:join(source,"LICENSE")});
     if(channel==="oci") {
       if(prior)await writeFile(join(workspace,"prior.json"),JSON.stringify(prior));
