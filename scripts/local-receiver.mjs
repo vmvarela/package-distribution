@@ -83,7 +83,7 @@ export async function publishLocalReceiver(plan,command,{run=execute,download=do
     }
     let force=false;
     const record=await json(join(state,pkg,"state.json"));
-    if(record&&(record.schema_version!==1||record.package!==pkg||compare(record.version,version)>0))throw new Error("invalid receiver state or downgrade");
+    if(record&&(record.schema_version!==1||record.package!==pkg||(!signed.has(channel)&&compare(record.version,version)>0)))throw new Error("invalid receiver state or downgrade");
     if(signed.has(channel)){
       force=await verifyPages(state,base,fetcher)===true;
       if(force)await verifyLegacyIndex(channel,state,base,fetcher);
