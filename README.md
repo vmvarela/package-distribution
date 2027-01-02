@@ -12,7 +12,10 @@ The shared reusable workflow `.github/workflows/receiver-v2.yml` accepts
 one package/distribution channel from an explicitly authorized
 `repository_dispatch` event `distribute-package`. It validates the
 actor allowlist (comma-separated personal and bot logins), exact channel,
-stable version, destination and bounded catalog JSON SHA-256. A single
+stable version, destination and bounded catalog JSON SHA-256. The CLI
+also supplies the exact SHA-256 of the release checksum manifest. The
+receiver downloads the exact release once, checks that manifest digest,
+and passes the same verified source directory to the publisher. A single
 channel catalog is valid without a dummy APT route.
 
 A receiver installs a short caller once, pinning this workflow and the
@@ -42,8 +45,11 @@ guarantee delivery of every pending event.
 
 Do not switch existing production receivers until the contract has been
 exercised in a disposable target with the appropriate signature and
-installation checks. CI runs local fixture tests only for this contract;
-it never publishes to user repositories or registries.
+installation checks. CI invokes the same reusable staging job in read-only simulation with
+isolated Scoop and Nix fixtures; promotion is skipped and no artifacts
+are uploaded by simulation. Local tests also exercise altered checksum
+manifest rejection and the real signed APT fixture in hosted CI. CI never
+publishes to user repositories or registries.
 
 ## APT receiver (local)
 

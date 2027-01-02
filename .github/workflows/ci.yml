@@ -139,3 +139,20 @@ jobs:
           test "$(printf 'name,age\nAlice,30\nBob,25\n' | docker run --rm -i native-package:test 'SELECT name FROM t WHERE age > 27')" = Alice
           node scripts/native-wheel-smoke.mjs --catalog catalog/sql-pipe.json \
             --binary /tmp/oci-test/binaries/amd64/sql-pipe --license /tmp/sql-pipe-LICENSE
+
+
+  receiver-v2-simulation:
+    if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [scoop, nix]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/receiver-v2.yml
+    with:
+      publisher_sha: ${{ github.sha }}
+      channel: ${{ matrix.channel }}
+      track: stable
+      actor: receiver-fixture
+      simulate: true

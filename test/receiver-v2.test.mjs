@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveEnvelope } from "../scripts/receiver-v2.mjs";
+import { resolveEnvelope, verifySourceManifest, downloadVerifiedRelease } from "../scripts/receiver-v2.mjs";
 import { validateCatalog } from "../scripts/validate-catalog.mjs";
 import { publish as scoop } from "../scripts/scoop-publish.mjs";
 import { publish as nix } from "../scripts/nix-publish.mjs";
@@ -21,7 +21,7 @@ function event(channel, project = "new-package") {
     ...(channel === "scoop" ? { description: "Test", license: "MIT" } : {}),
   };
   const catalog = JSON.stringify({ schema_version: 1, project, repo: "upstream/project", checksums: "sha256sums.txt", channels: { [channel]: item } });
-  return { action: "distribute-package", sender: { login: actor }, client_payload: { package: project, version: "1.2.3", track: "stable", channel, catalog, catalog_sha256: hash(catalog) } };
+  return { action: "distribute-package", sender: { login: actor }, client_payload: { package: project, version: "1.2.3", track: "stable", channel, catalog, catalog_sha256: hash(catalog), checksums_sha256: hash("fixture") } };
 }
 function edit(e, mutate) {
   const copy = structuredClone(e), catalog = JSON.parse(copy.client_payload.catalog);
@@ -61,12 +61,16 @@ for (const [channel, publish, path] of [["scoop", scoop, p => `bucket/${p}.json`
     const dir = await mkdtemp(join(tmpdir(), "receiver-v2-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     async function stage(project, body, out, stateDir) {
-      const resolved = resolveEnvelope(event(channel, project), options(channel));
-      const asset = Object.values(resolved.catalog.channels[channel].assets)[0];
+      const e = event(channel, project);
+      const asset = Object.values(JSON.parse(e.client_payload.catalog).channels[channel].assets)[0];
       const sourceDir = join(dir, out + "-source");
       await mkdir(sourceDir);
       await writeFile(join(sourceDir, asset), body);
-      await writeFile(join(sourceDir, "sha256sums.txt"), `${hash(body)}  ${asset}\n`);
+      const sums = `${hash(body)}  ${asset}\n`;
+      await writeFile(join(sourceDir, "sha256sums.txt"), sums);
+      e.client_payload.checksums_sha256 = hash(sums);
+      const resolved = resolveEnvelope(e, options(channel));
+      await verifySourceManifest(resolved, sourceDir);
       return publish({ ...resolved, sourceDir, out: join(dir, out), stateDir: join(dir, stateDir) });
     }
     assert.equal((await stage("first", "first bytes", "first", "empty")).action, "promote");
@@ -101,14 +105,17 @@ test("APT: envelope stages a signed index for a new package without a catalog PR
     c.channels.apt.assets = { amd64: "new-package_{version}_amd64.deb" };
     c.channels.apt.architectures = ["amd64"];
   });
-  const resolved = resolveEnvelope(e, options("apt"));
   const stage = join(dir, "deb"), sourceDir = join(dir, "source");
   await mkdir(join(stage, "DEBIAN"), { recursive: true });
   await mkdir(sourceDir);
   await writeFile(join(stage, "DEBIAN/control"), "Package: new-package\nVersion: 1.2.3\nArchitecture: amd64\nMaintainer: Test <test@invalid>\nDescription: fixture\n");
   const asset = "new-package_1.2.3_amd64.deb";
   execFileSync("dpkg-deb", ["--root-owner-group", "--build", stage, join(sourceDir, asset)], { stdio: "ignore" });
-  await writeFile(join(sourceDir, "sha256sums.txt"), `${hash(await readFile(join(sourceDir, asset)))}  ${asset}\n`);
+  const sums = `${hash(await readFile(join(sourceDir, asset)))}  ${asset}\n`;
+  await writeFile(join(sourceDir, "sha256sums.txt"), sums);
+  e.client_payload.checksums_sha256 = hash(sums);
+  const resolved = resolveEnvelope(e, options("apt"));
+  await verifySourceManifest(resolved, sourceDir);
   const out = join(dir, "candidate");
   const result = await publish({ ...resolved, sourceDir, out, stateDir: join(dir, "empty"), releaseDate: "2027-01-02", gpgKeyId: "receiver@invalid" });
   assert.equal(result.action, "promote");
@@ -118,5 +125,34 @@ test("APT: envelope stages a signed index for a new package without a catalog PR
   assert.equal(repeated.action, "noop");
   execFileSync(process.execPath, ["scripts/receiver-index.mjs", "apt", receiver, out]);
   assert.match(await readFile(join(out, "index.html"), "utf8"), /new-package/);
+});
+
+
+test("download once and reject mutated checksum manifest after planning", async t => {
+  const e = event("scoop");
+  const asset = "new-package-windows-amd64.exe";
+  const bytes = "original bytes";
+  const sums = `${hash(bytes)}  ${asset}\n`;
+  e.client_payload.checksums_sha256 = hash(sums);
+  const resolved = resolveEnvelope(e, options("scoop"));
+  const original = globalThis.fetch;
+  let changed = false;
+  const seen = [];
+  globalThis.fetch = async url => {
+    seen.push(url);
+    if (url.includes("/releases/tags/")) return Response.json({
+      tag_name: "v1.2.3", draft: false, prerelease: false,
+      assets: [{ name: "sha256sums.txt", browser_download_url: "https://fixture/sums" }, { name: asset, browser_download_url: "https://fixture/binary" }],
+    });
+    if (url.endsWith("/sums")) return new Response(changed ? "modified checksum manifest" : sums);
+    return new Response(bytes);
+  };
+  t.after(() => { globalThis.fetch = original; });
+  const dir = await downloadVerifiedRelease(resolved, "scoop");
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  assert.equal(await readFile(join(dir, asset), "utf8"), bytes);
+  assert.deepEqual(seen, ["https://api.github.com/repos/upstream/project/releases/tags/v1.2.3", "https://fixture/sums", "https://fixture/binary"]);
+  changed = true;
+  await assert.rejects(downloadVerifiedRelease(resolved, "scoop"), /checksum manifest changed/);
 });
 

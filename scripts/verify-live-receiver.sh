@@ -10,7 +10,6 @@ case "${1:?}" in
   apt)
     docker run --rm -e BASE_URL -e PACKAGE -e VERSION debian:trixie-slim bash -ec '
       set -o pipefail
-      set -o pipefail
       apt-get update -qq
       apt-get install -y --no-install-recommends ca-certificates curl
       keyring=/etc/apt/keyrings/distribution.asc
@@ -32,7 +31,6 @@ case "${1:?}" in
     ;;
   rpm)
     docker run --rm -e BASE_URL -e PACKAGE -e VERSION fedora:44 bash -ec '
-      set -o pipefail
       set -o pipefail
       repo=/etc/yum.repos.d/distribution.repo
       curl -fsSL "$BASE_URL/vmvarela.repo" -o "$repo"
