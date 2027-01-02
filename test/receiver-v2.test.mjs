@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { resolveEnvelope, verifySourceManifest, downloadVerifiedRelease } from "../scripts/receiver-v2.mjs";
 import { validateCatalog } from "../scripts/validate-catalog.mjs";
 import { publish as scoop } from "../scripts/scoop-publish.mjs";
-import { assertPending,writePagesMarker,verifyPages,verifyLegacyIndex } from "../scripts/receiver-state.mjs";
+import { assertPending,writePagesMarker,verifyPages,verifyLegacyIndex,enrollSource } from "../scripts/receiver-state.mjs";
 import { publish as nix } from "../scripts/nix-publish.mjs";
 
 const hash = data => createHash("sha256").update(data).digest("hex");
@@ -202,4 +202,16 @@ test("whole-receiver enrollment checks RPM/APK inventory on every architecture",
   assert.equal(spawnSync("tar",["-czf",join(dir,"APKINDEX.tar.gz"),"-C",dir,"APKINDEX"]).status,0);
   const apkFetch=async url=>url.includes("aarch64/")?new Response(null,{status:404}):new Response(await readFile(join(dir,"APKINDEX.tar.gz")));
   await verifyLegacyIndex("apk",state,"https://fixture",apkFetch);
+});
+
+test("legacy source enrollment uses reviewed old catalog and never adopts another source",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"legacy-source-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+  await mkdir(join(dir,"state/widget"),{recursive:true});await mkdir(join(dir,"old-catalog"));
+  await writeFile(join(dir,"state/widget/state.json"),JSON.stringify({package:"widget"}));
+  const old={repo:"upstream/first",channels:{nix:{repo:"owner/receiver",package:"widget"}}};
+  await writeFile(join(dir,"old-catalog/old.json"),JSON.stringify(old));
+  await assert.rejects(enrollSource(join(dir,"state"),{...old,repo:"upstream/second"},"nix",join(dir,"old-catalog")),/not uniquely enrolled/);
+  assert.equal(await enrollSource(join(dir,"state"),old,"nix",join(dir,"old-catalog")),true);
+  assert.equal(await enrollSource(join(dir,"state"),old,"nix",join(dir,"old-catalog")),false);
+  assert.equal(JSON.parse(await readFile(join(dir,"state/widget/state.json"),"utf8")).source_repo,"upstream/first");
 });

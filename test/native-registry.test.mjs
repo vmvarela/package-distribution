@@ -76,3 +76,34 @@ test("normalized registry name cannot be taken over through another project or v
   await assert.rejects(priorReceipt({...plan,version:"2.0.0",catalog:{...plan.catalog,repo:"upstream/second",project:"second"}},dir),/another source/);
   await assert.rejects(priorReceipt({...plan,checksumSHA256:"b".repeat(64)},dir),/binding differs/);
 });
+
+test("unrecorded OCI recovery compares remote bytes and configuration without executing or pushing",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"oci-adopt-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const bin=join(dir,"bin"), fs=join(dir,"fs");
+  await mkdir(bin);await mkdir(fs);
+  await writeFile(join(dir,"image.json"),JSON.stringify({image:"ghcr.io/owner/widget",repo:"owner/widget",license:"MIT",platforms:["linux/amd64"],version:"1.2.3-rc.1"}));
+  await writeFile(join(fs,"program"),"verified");
+  assert.equal(spawnSync("tar",["-cf",join(dir,"good.tar"),"-C",fs,"."]).status,0);
+  await writeFile(join(fs,"program"),"tampered");
+  assert.equal(spawnSync("tar",["-cf",join(dir,"bad.tar"),"-C",fs,"."]).status,0);
+  const digest="sha256:"+sha;
+  await writeFile(join(bin,"docker"),`#!/bin/sh
+echo "$*" >> "$CALLS"
+if [ "$1" = login ]; then cat >/dev/null; exit 0; fi
+case "$*" in
+  *"--format"*) printf '{"digest":"%s"}\\n' "$DIGEST" ;;
+  *"--raw"*) printf '{"annotations":{"io.gh-distribute.checksums-sha256":"%s","io.gh-distribute.catalog-sha256":"%s"},"manifests":[{"platform":{"os":"linux","architecture":"amd64"}}]}\\n' "$SHA" "$SHA" ;;
+  "create "*) case "$4" in ghcr.io/*) echo remote ;; *) echo local ;; esac ;;
+  "export "*) if [ "$4" = remote ] && [ "$MISMATCH" = yes ]; then cp "$BAD" "$3"; else cp "$GOOD" "$3"; fi ;;
+  "image inspect "*) printf '{"bad":0}' >/dev/null; printf '[{"Os":"linux","Architecture":"amd64","Config":{"User":"65532:65532","Entrypoint":["/usr/local/bin/entrypoint"]}}]\\n' ;;
+  "buildx create"*|"buildx build"*|"pull "*|"rm "*) exit 0 ;;
+  *) exit 99 ;;
+esac
+`,{mode:0o755});
+  const calls=join(dir,"calls"), env={...process.env,PATH:`${bin}:${process.env.PATH}`,GH_TOKEN:"dummy",GITHUB_ACTOR:"dummy",CALLS:calls,DIGEST:digest,SHA:sha,DISTRIBUTION_CHECKSUMS_SHA256:sha,DISTRIBUTION_CATALOG_SHA256:sha,GOOD:join(dir,"good.tar"),BAD:join(dir,"bad.tar")};
+  let r=spawnSync(process.execPath,["scripts/native-oci-publish.mjs",dir],{env,encoding:"utf8"});
+  assert.equal(r.status,0,r.stderr);
+  r=spawnSync(process.execPath,["scripts/native-oci-publish.mjs",dir],{env:{...env,MISMATCH:"yes"},encoding:"utf8"});
+  assert.notEqual(r.status,0);assert.match(r.stderr,/python3 failed/);
+  assert.doesNotMatch(await readFile(calls,"utf8"),/--push|^run |:latest/m);
+});
