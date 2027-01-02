@@ -16,12 +16,12 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/rpm-e2e.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 # Fetches the pinned release .rpm inputs when they are missing (public assets, no auth).
-[ -f "$RPMS/sql-pipe/sha256sums.txt" ] && [ -f "$RPMS/damas/sha256sums.txt" ] || "$ROOT/scripts/fetch-e2e-rpms.sh"
+[ -f "$RPMS/sql-pipe/sha256sums.txt" ] && [ -f "$RPMS/sql-pipe-old/sha256sums.txt" ] && [ -f "$RPMS/damas/sha256sums.txt" ] || "$ROOT/scripts/fetch-e2e-rpms.sh"
 mkdir -p "$WORK/src"
-cp -R "$RPMS/sql-pipe" "$RPMS/damas" "$WORK/src/"
+cp -R "$RPMS/sql-pipe" "$RPMS/sql-pipe-old" "$RPMS/damas" "$WORK/src/"
 
 docker run --rm -i --platform "$PLATFORM" \
-  -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e GH_TOKEN="${GH_TOKEN:-}" \
+  -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
   -v "$ROOT:/work/repo:ro" \
   -v "$WORK:/work/data" \
   "$IMAGE" bash -s <<'CONTAINER'
@@ -164,7 +164,7 @@ pass "unsigned rpm refused by dnf with gpgcheck=1"
 
 echo "== negative: republishing an older version exits 2"
 set +e
-$PUB --catalog catalog/sql-pipe.json --version 0.26.0 --source github \
+$PUB --catalog catalog/sql-pipe.json --version 0.26.0 --source "$D/src/sql-pipe-old" \
   --out "$D/out-old" --state "$D/out.state" --base-url "$BASE"
 rc=$?
 set -e
