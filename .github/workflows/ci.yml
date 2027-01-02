@@ -126,7 +126,7 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install wheel==0.48.0
-      - run: node --test test/native-package.test.mjs test/native-registry.test.mjs test/aur-package.test.mjs
+      - run: node --test test/native-package.test.mjs test/native-registry.test.mjs test/aur-package.test.mjs test/local-native.test.mjs
       - name: Fetch and verify a real release, test OCI and wheel
         env:
           GH_TOKEN: ${{ github.token }}

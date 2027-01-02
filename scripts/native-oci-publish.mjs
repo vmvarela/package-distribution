@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { releaseTrack } from "./apt-publish.mjs";
 
-const context = process.argv[2];
-if (!context || !process.env.GH_TOKEN || !process.env.GITHUB_ACTOR) throw new Error("context, GH_TOKEN and GITHUB_ACTOR required");
+const context = process.argv[2], mode = process.argv[4];
+const local = mode === "--local" || mode === "--check";
+if (!context || (!local && (!process.env.GH_TOKEN || !process.env.GITHUB_ACTOR))) throw new Error("context, GH_TOKEN and GITHUB_ACTOR required");
 const meta = JSON.parse(readFileSync(join(context, "image.json"), "utf8"));
 const track = releaseTrack(meta.version);
 if (!/^ghcr\.io\/[a-z0-9._-]+\/[a-z0-9._-]+$/.test(meta.image) ||
@@ -18,7 +19,7 @@ function run(command, args, opts = {}) {
   if (r.error || r.status !== 0) throw new Error(`${command} failed: ${r.error?.message ?? r.status}`);
   return r.stdout?.toString().trim();
 }
-run("docker", ["login", "ghcr.io", "-u", process.env.GITHUB_ACTOR, "--password-stdin"], {
+if (!local) run("docker", ["login", "ghcr.io", "-u", process.env.GITHUB_ACTOR, "--password-stdin"], {
   input: process.env.GH_TOKEN, stdio: ["pipe", "inherit", "inherit"],
 });
 const checksumBinding = process.env.DISTRIBUTION_CHECKSUMS_SHA256;
@@ -98,13 +99,23 @@ const priorFile=process.argv[3];
 const prior=priorFile&&existsSync(priorFile)?JSON.parse(readFileSync(priorFile,"utf8")):null;
 let digest = bound ? inspectDigest(tagged) : null;
 if(prior&&(!bound||prior.channel!=="oci"||prior.version!==meta.version||prior.source.toLowerCase()!==meta.repo.toLowerCase()||prior.registry!==meta.image.slice(8)||prior.checksums_sha256!==checksumBinding||prior.catalog_sha256!==catalogBinding||prior.digest!==digest))throw new Error("recorded OCI tag missing or changed; no publication");
+if (mode === "--check") {
+  if (digest) verifyRegistryBinding(digest);
+  let pending = !digest || !prior;
+  if (!pending && track === "stable") {
+    const latest = run("gh", ["api", `repos/${meta.repo}/releases/latest`, "--jq", ".tag_name"], { stdio: ["ignore", "pipe", "inherit"] });
+    pending = latest === `v${meta.version}` && inspectDigest(`${meta.image}:latest`) !== digest;
+  }
+  appendFileSync(process.env.GITHUB_OUTPUT,pending?"pending=true\n":`digest=${digest}\n`);
+  process.exit(0);
+}
 if (digest) {verifyRegistryBinding(digest);if(!prior) verifyUnrecordedImage(digest);}
 else {
   run("docker", ["buildx", "create", "--driver", "docker-container", "--use"]);
   const native = process.arch === "arm64" ? "linux/arm64" : "linux/amd64";
   if (!meta.platforms.includes(native)) throw new Error("cannot smoke-test an image for a different platform");
   run("docker", ["buildx", "build", "--platform", native, "--load", "--tag", "native-package:smoke-test", context]);
-  run("docker", ["run", "--rm", "native-package:smoke-test", "--version"]);
+  run("docker", ["run", "--rm", ...(local?["--network","none","--cap-drop","ALL","--security-opt","no-new-privileges"]:[]), "native-package:smoke-test", "--version"]);
   const annotations = bound ? ["--annotation", `index:io.gh-distribute.checksums-sha256=${checksumBinding}`,
     "--annotation", `index:io.gh-distribute.catalog-sha256=${catalogBinding}`] : [];
   run("docker", ["buildx", "build", "--platform", meta.platforms.join(","), "--push", ...annotations,

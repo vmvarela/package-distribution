@@ -56,6 +56,11 @@ esac
   assert.match(await readFile(output, "utf8"), new RegExp(digest));
   const log = await readFile(calls, "utf8");
   assert.doesNotMatch(log, /--push|:latest|imagetools create/);
+  await writeFile(calls,"");
+  r=spawnSync(process.execPath,["scripts/native-oci-publish.mjs",dir,receipt,"--check"],{env:{...env,GH_TOKEN:"",GITHUB_ACTOR:""},encoding:"utf8"});
+  assert.equal(r.status,0,r.stderr);
+  assert.doesNotMatch(await readFile(calls,"utf8"),/login|--push|:latest|imagetools create/);
+
   r = spawnSync(process.execPath, ["scripts/native-oci-publish.mjs", dir, receipt], { env: { ...env, ACTUAL_CHECKSUM: "b".repeat(64) }, encoding: "utf8" });
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /different or unverified/);
