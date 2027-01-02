@@ -63,7 +63,7 @@ test("signed publication pushes state and site atomically, then confirms exact p
     exec("mkdir",["-p",join(out,"dists","stable"),pkg]);
     for(const name of ["InRelease","Release","Release.gpg"])exec("sh",["-c",'printf fixture > "$1"',"sh",join(out,"dists","stable",name)]);
     exec("sh",["-c",'printf fixture-key > "$1"',"sh",join(out,"key.asc")]);
-    exec("sh",["-c",'printf "%s" "$1" > "$2"',"sh",JSON.stringify({schema_version:1,package:"widget",source_repo:"owner/widget",version:"1.2.3",architectures:{amd64:[{version:"1.2.3",sha256:digest,asset}]}}),join(pkg,"state.json")]);
+    exec("sh",["-c",'printf "%s" "$1" > "$2"',"sh",JSON.stringify({schema_version:1,package:"widget",source_repo:"owner/widget",architectures:{amd64:[{version:"1.2.3",sha256:digest,asset}]}}),join(pkg,"state.json")]);
   };
   assert.equal(await publishLocalReceiver(plan,"apply",opts),"pending");
   assert.equal(atomic,1);assert.equal(builds,1);
