@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { validateCatalog } from "./validate-catalog.mjs";
 
 const CHANNELS = new Set(["apt", "rpm", "apk", "nix", "scoop"]);
-const NATIVE = new Set(["npm", "pypi", "oci"]);
+const NATIVE = new Set(["npm", "pypi", "oci", "aur"]);
 const maturity = version => releaseTrack(version) === "stable" ? "stable" : version.includes("-alpha.") ? "unstable" : "testing";
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const REPO = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/;
@@ -58,6 +58,7 @@ export async function downloadVerifiedRelease(resolved, channel) {
   const { catalog, version } = resolved;
   const names = [catalog.checksums, ...Object.values(catalog.channels[channel].assets).map(name => name.replaceAll("{version}", version))];
   if (NATIVE.has(channel)) names.push("LICENSE", ...(catalog.native_files?.licenses ?? []), ...(catalog.native_files?.common ?? []), ...Object.values(catalog.native_files?.by_asset ?? {}).flat());
+  if(channel==="aur" && catalog.channels.aur.manpage) names.push(catalog.channels.aur.manpage);
   const dir = await downloadRelease({ repo: catalog.repo, version, names: [...new Set(names)], track: releaseTrack(version) });
   try {
     await verifySourceManifest(resolved, dir);
@@ -71,10 +72,10 @@ export async function downloadVerifiedRelease(resolved, channel) {
 // Used only by the hosted read-only workflow_call simulation. The same envelope
 // validation, manifest verification, and real publisher stage consume this fixture.
 async function fixture(channel, receiver, actor) {
-  if (!["scoop", "nix", "npm", "pypi", "oci"].includes(channel)) throw new Error("unsupported receiver simulation");
+  if (!["scoop", "nix", "npm", "pypi", "oci", "aur"].includes(channel)) throw new Error("unsupported receiver simulation");
   const project = "receiver-fixture", sourceDir = await mkdtemp(join(tmpdir(), "receiver-fixture-"));
   const native = NATIVE.has(channel);
-  const arch = { scoop: "64bit", nix: "x86_64-linux", npm: "linux-x64", pypi: "manylinux_2_17_x86_64.musllinux_1_2_x86_64", oci: "amd64" }[channel];
+  const arch = { scoop: "64bit", nix: "x86_64-linux", npm: "linux-x64", pypi: "manylinux_2_17_x86_64.musllinux_1_2_x86_64", oci: "amd64", aur:"x86_64" }[channel];
   const asset = project + (channel === "scoop" ? "-windows-amd64.exe" : "-linux-amd64");
   const body = "local receiver fixture";
   let sums = `${hash(body)}  ${asset}\n`;
@@ -87,7 +88,7 @@ async function fixture(channel, receiver, actor) {
   await writeFile(join(sourceDir, asset), body);
   await writeFile(join(sourceDir, "sha256sums.txt"), sums);
   const catalog = JSON.stringify({ schema_version: 1, project, repo: "fixture/project", checksums: "sha256sums.txt", channels: {
-    [channel]: { repo: receiver, package: project, assets: { [arch]: asset }, architectures: [arch], ...(channel === "scoop" || native ? { description: "Fixture", license: "MIT" } : {}) },
+    [channel]: { repo: receiver, package: project, assets: { [arch]: asset }, architectures: [arch], ...(channel === "scoop" || native ? { description: "Fixture", license: "MIT" } : {}), ...(channel==="aur"?{author:"Fixture <fixture@example.com>"}:{}) },
   }, ...(native ? { native_files: { common: ["NOTICE.txt"], by_asset: { [asset]: ["relink.o"] } } } : {}) });
   return { sourceDir, event: { action: native ? "distribute-native" : "distribute-package", sender: { login: actor }, client_payload: {
     package: project, version: "1.2.3", track: "stable", channel, catalog, catalog_sha256: hash(catalog), checksums_sha256: hash(sums),

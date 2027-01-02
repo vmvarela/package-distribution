@@ -85,9 +85,14 @@ jobs:
           SOURCE_DATE_EPOCH: "315532800"
         run: |
           set -euo pipefail
-          case "$CHANNEL" in npm|pypi|oci) ;; *) exit 1 ;; esac
+          case "$CHANNEL" in npm|pypi|oci|aur) ;; *) exit 1 ;; esac
           mkdir handoff
           cp "$RUNNER_TEMP/native-plan.json" handoff/plan.json
+          if [ "$CHANNEL" = aur ]; then
+            node publisher/scripts/aur-package.mjs stage handoff "$SOURCE_DIR"
+            bash -n handoff/candidate/PKGBUILD
+            exit 0
+          fi
           node publisher/scripts/native-package.mjs --catalog "$RUNNER_TEMP/native-catalog.json" \
             --channel "$CHANNEL" --version "$VERSION" --source "$SOURCE_DIR" \
             --out handoff/candidate --license "$SOURCE_DIR/LICENSE"
@@ -101,6 +106,7 @@ jobs:
             npm) test -f handoff/candidate/package.json; test -f handoff/candidate/support/relink.o ;;
             pypi) python -m zipfile -l handoff/candidate/*.whl | grep -q relink.o ;;
             oci) test -f handoff/candidate/image.json; test -f handoff/candidate/support/amd64/usr/share/native-package/relink.o ;;
+            aur) test -f handoff/candidate/PKGBUILD; grep -q relink.o handoff/candidate/PKGBUILD ;;
             *) exit 1 ;;
           esac
       - name: Preserve executables and symlinks in native handoff
