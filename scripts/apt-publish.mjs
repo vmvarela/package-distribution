@@ -361,17 +361,19 @@ export async function downloadRelease({ repo, version, names, track = "stable" }
   if (releaseTrack(version) !== track) throw new PublishError("release version does not match track", EXIT.verify);
   const api = `https://api.github.com/repos/${repo}/releases/tags/v${version}`;
   const release = await fetchJson(api);
-  if (release.draft || (track === "stable" && release.prerelease)) {
+  if (release.draft !== false || (track === "stable" && release.prerelease !== false)) {
     throw new PublishError(`release v${version} is a draft or prerelease`, EXIT.verify);
   }
-  if (track === "testing" && (release.draft !== false || release.prerelease !== true || release.tag_name !== `v${version}`)) {
-    throw new PublishError(`release v${version} is not a published matching prerelease`, EXIT.verify);
+  if (release.tag_name !== `v${version}` || (track === "testing" && release.prerelease !== true)) {
+    throw new PublishError(`release v${version} is not a published matching ${track === "testing" ? "prerelease" : "stable release"}`, EXIT.verify);
   }
   const dir = await mkdtemp(join(tmpdir(), "apt-publish-"));
   try {
     for (const name of names) {
-      const asset = release.assets?.find((a) => a.name === name);
-      if (!asset) throw new PublishError(`missing asset: ${name}`, EXIT.verify);
+      const matches = release.assets?.filter((a) => a.name === name) ?? [];
+      if (!matches.length) throw new PublishError(`missing asset: ${name}`, EXIT.verify);
+      if (matches.length !== 1) throw new PublishError(`ambiguous asset: ${name}`, EXIT.verify);
+      const [asset] = matches;
       await writeFile(join(dir, name), await fetchBytes(asset.browser_download_url));
     }
   } catch (e) {

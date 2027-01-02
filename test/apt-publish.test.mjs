@@ -357,7 +357,7 @@ test("github source refuses draft and prerelease releases", async () => {
 
 test("github source removes its temp dir when an asset is missing", async () => {
   const before = tmpPublishDirs();
-  await withFakeGitHub({ assets: [] }, async () => {
+  await withFakeGitHub({ draft: false, prerelease: false, tag_name: "v0.27.0", assets: [] }, async () => {
     await assert.rejects(downloadRelease({ repo: "o/r", version: "0.27.0", names: ["sha256sums.txt"] }), /missing asset: sha256sums.txt/);
   });
   assert.equal(tmpPublishDirs(), before);

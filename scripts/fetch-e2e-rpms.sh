@@ -42,8 +42,12 @@ fetch_release vmvarela/sql-pipe 0.27.0 sql-pipe \
   "sql-pipe-0.27.0-1.x86_64.rpm=5895f462412d0a53203d90fdc9d6edd20be9d3b67e80d83ec779355f9a2f00e9" \
   "sql-pipe-0.27.0-1.aarch64.rpm=adb25167771453a71ea45c59648a1752f88d86afc24083de16b27d5177c3a9e1"
 
+fetch_release vmvarela/sql-pipe 0.26.0 sql-pipe-old \
+  "sql-pipe-0.26.0-1.x86_64.rpm=daec927455d8089890710240f46846ae9f546b6b7114cb626ca30f968b9fbe6f" \
+  "sql-pipe-0.26.0-1.aarch64.rpm=d79d1f69da5a624bb40ef8b2abd73ee4f3ab75bf83f8d1451a3dc746c661515d"
+
 fetch_release vmvarela/damas 0.1.10 damas \
   "damas-0.1.10-1.x86_64.rpm=e795e6d77b08a580b05a8839d76f97732d52757dcda964dafdc1e23404c686fe" \
   "damas-0.1.10-1.aarch64.rpm=6116fb0337772d5414438cd38102d82981248b83536b2d122361d41af5100fd5"
 
-echo "OK: sql-pipe 0.27.0 and damas 0.1.10 (x86_64, aarch64) .rpm in $RPMS"
+echo "OK: sql-pipe 0.26.0/0.27.0 and damas 0.1.10 (x86_64, aarch64) .rpm in $RPMS"

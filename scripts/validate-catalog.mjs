@@ -9,7 +9,7 @@ export const APK_ARCHES = ["x86_64", "aarch64"];
 export const NIX_SYSTEMS = ["x86_64-linux", "aarch64-linux", "x86_64-darwin", "aarch64-darwin"];
 // Scoop architecture names come from the manifest format, not from the release naming.
 export const SCOOP_ARCHES = ["64bit", "32bit", "arm64"];
-// Each channel validates against its own architecture vocabulary; `apt` stays required for every catalog today.
+// Each configured channel validates against its own architecture vocabulary.
 export const NPM_PLATFORMS = ["linux-x64", "linux-arm64", "linux-arm", "linux-ia32", "linux-riscv64", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64", "win32-ia32"];
 export const PYPI_PLATFORMS = [
   "manylinux_2_17_x86_64.musllinux_1_2_x86_64", "manylinux_2_17_aarch64.musllinux_1_2_aarch64",
@@ -49,7 +49,7 @@ export function validateCatalog(catalog) {
   for (const name of Object.keys(catalog.channels)) {
     if (!allowedChannels.includes(name)) errors.push(`catalog.channels: unknown channel "${name}"`);
   }
-  if (!("apt" in catalog.channels)) errors.push('catalog.channels: missing channel "apt"');
+  if (Object.keys(catalog.channels).length === 0) errors.push("catalog.channels: must contain at least one channel");
   for (const [name, arches] of Object.entries(CHANNELS)) {
     // Nix and Scoop release assets are named by platform only (sql-pipe-x86_64-linux), not by version.
     const versionInName = !["nix", "scoop", ...NATIVE_CHANNELS].includes(name);

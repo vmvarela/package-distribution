@@ -59,8 +59,10 @@ const compareVersions = (a, b) => {
 };
 
 const sameSystems = (state, candidates) => {
-  const systems = Object.keys(state.systems ?? {});
-  return systems.length === candidates.size && [...candidates].every(([system, c]) => state.systems[system]?.sha256 === c.sha256);
+  return [...candidates].every(([system, c]) => {
+    const current = state.systems[system];
+    return current?.version === c.version && current.sha256 === c.sha256 && current.url === c.url;
+  });
 };
 
 // Pure-ish orchestration: every check runs before the first write to out.
@@ -113,6 +115,9 @@ export async function publish({ catalog, version, sourceDir, out, stateDir, syst
   if (state && !force) {
     for (const [system, cand] of candidates) {
       const current = state.systems?.[system];
+      if (current?.version === cand.version && current.sha256 !== cand.sha256) {
+        throw new PublishError(`same version has different content for ${system}`, EXIT.version);
+      }
       if (current && compareVersions(cand.version, current.version) < 0) {
         throw new PublishError(`refusing to downgrade ${system}: ${cand.version} is older than published ${current.version}`, EXIT.version);
       }

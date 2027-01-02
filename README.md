@@ -6,6 +6,51 @@ Project repositories build, package and publish a complete GitHub release. This 
 
 Status: bootstrap. No channel is published yet; the APT publisher, its shadow mode and comparison are implemented and tested locally and in CI.
 
+## Receiver contract v2 (opt-in)
+
+The shared reusable workflow `.github/workflows/receiver-v2.yml` accepts
+one package/distribution channel from an explicitly authorized
+`repository_dispatch` event `distribute-package`. It validates the
+actor allowlist (comma-separated personal and bot logins), exact channel,
+stable version, destination and bounded catalog JSON SHA-256. The CLI
+also supplies the exact SHA-256 of the release checksum manifest. The
+receiver downloads the exact release once, checks that manifest digest,
+and passes the same verified source directory to the publisher. A single
+channel catalog is valid without a dummy APT route.
+
+A receiver installs a short caller once, pinning this workflow and the
+publisher code to a reviewed full commit SHA. Every new package is then
+supplied as a catalog envelope by the distributor; no new catalog commit
+or per-package receiver PR is required. Existing legacy receivers and
+their scheduled sync remain unchanged until explicitly migrated.
+
+The workflow invokes the same APT/RPM/APK/Nix/Scoop publisher scripts.
+Signed package repositories keep their existing GPG/APK keys, Pages
+deployment, package-manager verification and durable state. The signed
+receiver currently requires a native amd64/x86_64 package for that
+installation probe. Nix can initialize a shared dynamic flake for a new
+receiver; existing flakes must migrate once to the template, preserving
+any package-specific `package.nix` files. Scoop and Nix retain the other
+packages and commit the candidate manifest/state together. Same-version
+content changes are refused and repeated partial architecture releases
+are no-ops.
+
+This is a stable-track contract. Preview version semantics and
+registry-specific publishers remain follow-up work. Caller migration,
+repository credentials, Pages and existing Nix flake migration require
+explicit review. A successful dispatch is not publication; the
+distributor rechecks state and retries canceled/missed events. The
+workflow concurrency serializes destination writes, but it does not
+guarantee delivery of every pending event.
+
+Do not switch existing production receivers until the contract has been
+exercised in a disposable target with the appropriate signature and
+installation checks. CI invokes the same reusable staging job in read-only simulation with
+isolated Scoop and Nix fixtures; promotion is skipped and no artifacts
+are uploaded by simulation. Local tests also exercise altered checksum
+manifest rejection and the real signed APT fixture in hosted CI. CI never
+publishes to user repositories or registries.
+
 ## APT receiver (local)
 
 `scripts/apt-publish.mjs` builds a signed APT site for one catalog entry from a verified stable release. It verifies every asset against the checksum file and the `.deb` control metadata before writing anything, keeps the current and previous version per package and architecture in the pool, and writes the site to `--out`, with a `.complete` marker last. The index lists only the newest version of each package and architecture. Publication to the destination is outside this script.

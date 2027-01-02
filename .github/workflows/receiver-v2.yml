@@ -1,0 +1,236 @@
+# gh-distribution-receiver-contract: v2
+name: Reconcile a verified package
+on:
+  workflow_call:
+    inputs:
+      channel:
+        type: string
+        required: true
+      track:
+        type: string
+        required: true
+      actor:
+        type: string
+        required: true
+      publisher_sha:
+        type: string
+        required: true
+      simulate:
+        type: boolean
+        default: false
+    secrets:
+      GPG_SIGNING_KEY:
+        required: false
+      GPG_KEY_ID:
+        required: false
+      APK_SIGNING_KEY:
+        required: false
+      APK_SIGNING_KEY_PUB:
+        required: false
+
+concurrency:
+  group: distribution-${{ github.repository }}-${{ inputs.simulate && inputs.channel || 'receiver' }}
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      changed: ${{ steps.stage.outputs.changed }}
+      package: ${{ steps.envelope.outputs.package }}
+      version: ${{ steps.envelope.outputs.version }}
+      base: ${{ steps.base.outputs.sha }}
+    env:
+      CHANNEL: ${{ inputs.channel }}
+    steps:
+      - name: Validate publisher pin
+        env:
+          PUBLISHER_SHA: ${{ inputs.publisher_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$PUBLISHER_SHA" =~ ^[0-9a-f]{40}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Record receiver base commit
+        id: base
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: vmvarela/package-distribution
+          ref: ${{ inputs.publisher_sha }}
+          path: publisher
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Validate distributor and catalog envelope
+        id: envelope
+        env:
+          RECEIVER_ACTOR: ${{ inputs.actor }}
+          RECEIVER_CHANNEL: ${{ inputs.channel }}
+          RECEIVER_TRACK: ${{ inputs.track }}
+          RECEIVER_SIMULATE: ${{ inputs.simulate }}
+          GH_TOKEN: ${{ github.token }}
+          CATALOG_FILE: ${{ runner.temp }}/distribution-catalog.json
+        run: |
+          node publisher/scripts/receiver-v2.mjs
+          echo "CATALOG_FILE=$CATALOG_FILE" >> "$GITHUB_ENV"
+      - name: Require dynamic Nix exposure or initialize it
+        if: inputs.channel == 'nix'
+        run: |
+          if [ -f flake.nix ]; then
+            grep -Fxq '# gh-distribution dynamic Nix receiver' flake.nix
+          else
+            cp publisher/scripts/templates/nix-flake.nix flake.nix
+          fi
+      - name: Install native signing tools
+        if: inputs.channel == 'apt' || inputs.channel == 'rpm'
+        env:
+          GPG_SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
+          GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
+        run: |
+          set -euo pipefail
+          test -n "$GPG_SIGNING_KEY"
+          test -n "$GPG_KEY_ID"
+          sudo apt-get update -qq
+          if [ "$CHANNEL" = rpm ]; then
+            sudo apt-get install -y rpm createrepo-c gnupg
+            sudo ln -sf /usr/bin/gpg /usr/bin/gpg2
+          else
+            sudo apt-get install -y dpkg-dev dpkg gnupg
+          fi
+          printf '%s\n' "$GPG_SIGNING_KEY" | gpg --batch --import
+      - name: Stage candidate with existing publisher
+        id: stage
+        env:
+          VERSION: ${{ steps.envelope.outputs.version }}
+          SOURCE_DIR: ${{ steps.envelope.outputs.source }}
+          GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
+          APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
+          APK_SIGNING_KEY_PUB: ${{ secrets.APK_SIGNING_KEY_PUB }}
+        run: |
+          set -euo pipefail
+          args=(--catalog "$CATALOG_FILE" --version "$VERSION" --source "$SOURCE_DIR" --out candidate --state state)
+          case "$CHANNEL" in
+            apt)
+              node publisher/scripts/apt-publish.mjs "${args[@]}" --release-date "$(date -u +%F)"
+              if [ -f candidate/.complete ]; then cp candidate/key.asc candidate/key.gpg; fi
+              ;;
+            rpm|nix|scoop)
+              node "publisher/scripts/$CHANNEL-publish.mjs" "${args[@]}"
+              ;;
+            apk)
+              test -n "$APK_SIGNING_KEY"
+              test -n "$APK_SIGNING_KEY_PUB"
+              docker run --rm -e APK_SIGNING_KEY -e VERSION \
+                -v "$PWD:/work" -v "$CATALOG_FILE:/catalog.json:ro" -v "$SOURCE_DIR:/source:ro" -w /work alpine:latest sh -c '
+                  set -eu
+                  apk add --no-cache nodejs apk-tools abuild openssl tar >/dev/null
+                  node publisher/scripts/apk-publish.mjs --catalog /catalog.json --version "$VERSION" --source /source --out candidate --state state
+                '
+              if [ -f candidate/.complete ]; then
+                sudo chown -R "$(id -u):$(id -g)" candidate candidate.state
+                printf '%s\n' "$APK_SIGNING_KEY_PUB" > "$RUNNER_TEMP/secret.pub"
+                published="$(openssl rsa -pubin -in "$RUNNER_TEMP/secret.pub" -outform DER | openssl dgst -sha256)"
+                site_key="$(openssl rsa -pubin -in candidate/vmvarela.rsa.pub -outform DER | openssl dgst -sha256)"
+                test "$published" = "$site_key"
+              fi
+              ;;
+            *) exit 1 ;;
+          esac
+          if [ -f candidate/.complete ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Verify the isolated simulation candidate
+        if: inputs.simulate
+        run: |
+          set -euo pipefail
+          test -f candidate/.complete
+          test "$(jq -er .version candidate.state/receiver-fixture/state.json)" = 1.2.3
+          case "$CHANNEL" in
+            scoop) test -f candidate/bucket/receiver-fixture.json ;;
+            nix) test -f candidate/pkgs/receiver-fixture/versions.json ;;
+            *) exit 1 ;;
+          esac
+      - name: Prepare Pages index
+        if: ${{ !inputs.simulate && steps.stage.outputs.changed == 'true' && contains(fromJSON('["apt","rpm","apk"]'), inputs.channel) }}
+        run: node publisher/scripts/receiver-index.mjs "$CHANNEL" "$GITHUB_REPOSITORY" candidate
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        if: ${{ !inputs.simulate && steps.stage.outputs.changed == 'true' && contains(fromJSON('["apt","rpm","apk"]'), inputs.channel) }}
+        with:
+          path: candidate/
+      - name: Prepare durable-state handoff
+        if: ${{ !inputs.simulate && steps.stage.outputs.changed == 'true' }}
+        run: |
+          set -euo pipefail
+          mkdir handoff
+          mv candidate.state handoff/state
+          case "$CHANNEL" in
+            scoop) mv candidate/bucket handoff/bucket ;;
+            nix) mv candidate/pkgs handoff/pkgs; cp flake.nix handoff/flake.nix ;;
+          esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !inputs.simulate && steps.stage.outputs.changed == 'true' }}
+        with:
+          name: distribution-state
+          path: handoff/
+          retention-days: 1
+
+  promote:
+    needs: stage
+    if: ${{ !inputs.simulate && needs.stage.outputs.changed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: ${{ contains(fromJSON('["apt","rpm","apk"]'), inputs.channel) && 'github-pages' || 'distribution' }}
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      CHANNEL: ${{ inputs.channel }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Verify receiver base before promotion
+        env:
+          EXPECTED: ${{ needs.stage.outputs.base }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: vmvarela/package-distribution
+          ref: ${{ inputs.publisher_sha }}
+          path: publisher
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: distribution-state
+          path: handoff
+      - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+        id: deployment
+        if: contains(fromJSON('["apt","rpm","apk"]'), inputs.channel)
+      - name: Verify published package-manager installation
+        if: contains(fromJSON('["apt","rpm","apk"]'), inputs.channel)
+        env:
+          BASE_URL: ${{ steps.deployment.outputs.page_url }}
+          PACKAGE: ${{ needs.stage.outputs.package }}
+          VERSION: ${{ needs.stage.outputs.version }}
+        run: bash publisher/scripts/verify-live-receiver.sh "$CHANNEL"
+      - name: Record candidate manifests and durable state
+        run: |
+          set -euo pipefail
+          case "$CHANNEL" in
+            scoop) mkdir -p bucket; cp -r handoff/bucket/. bucket/; git add bucket ;;
+            nix) mkdir -p pkgs; cp -r handoff/pkgs/. pkgs/; cp handoff/flake.nix flake.nix; git add pkgs flake.nix ;;
+          esac
+          mkdir -p state
+          rsync -a --delete handoff/state/ state/
+          git add state
+          if ! git diff --cached --quiet; then
+            git -c user.name="github-actions[bot]" \
+                -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                commit -m "Reconcile distribution package"
+            git push origin HEAD
+          fi
