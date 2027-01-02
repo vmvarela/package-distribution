@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { resolveEnvelope, verifySourceManifest, downloadVerifiedRelease } from "../scripts/receiver-v2.mjs";
 import { validateCatalog } from "../scripts/validate-catalog.mjs";
 import { publish as scoop } from "../scripts/scoop-publish.mjs";
+import { assertPending,writePagesMarker,verifyPages } from "../scripts/receiver-state.mjs";
 import { publish as nix } from "../scripts/nix-publish.mjs";
 
 const hash = data => createHash("sha256").update(data).digest("hex");
@@ -76,6 +77,9 @@ for (const [channel, publish, path] of [["scoop", scoop, p => `bucket/${p}.json`
     assert.equal((await stage("first", "first bytes", "first", "empty")).action, "promote");
     assert.equal((await stage("second", "second bytes", "second", "first.state")).action, "promote");
     assert.equal((await stage("second", "second bytes", "repeat", "second.state")).action, "noop");
+    const takeover=edit(event(channel,"second"),c=>{c.repo="other/producer";});
+    const stolen=resolveEnvelope(takeover,options(channel));
+    await assert.rejects(publish({...stolen,version:"2.0.0",sourceDir:join(dir,"second-source"),out:join(dir,"stolen"),stateDir:join(dir,"second.state")}),/another source repository/);
     const previous = JSON.parse(await readFile(join(dir, "second.state/first/state.json"), "utf8"));
     assert.equal(previous.version, "1.2.3");
     assert.ok((await readFile(join(dir, "second", path("second")), "utf8")).includes("1.2.3"));
@@ -125,6 +129,19 @@ test("APT: envelope stages a signed index for a new package without a catalog PR
   assert.equal(repeated.action, "noop");
   execFileSync(process.execPath, ["scripts/receiver-index.mjs", "apt", receiver, out]);
   assert.match(await readFile(join(out, "index.html"), "utf8"), /new-package/);
+  await writeFile(join(out,"key.gpg"),await readFile(join(out,"key.asc")));
+  await writePagesMarker("apt",out);
+  const a={package:"new-package",version:"1.2.3"}, b={package:"another",version:"1.2.3"};
+  await writeFile(join(out+".state",".pending.json"),JSON.stringify(a));
+  assert.equal(await assertPending(out+".state",a),true);
+  await assert.rejects(assertPending(out+".state",b),/another Pages deployment/);
+  await verifyPages(out+".state","https://fixture",async url=>new Response(await readFile(join(out,url.slice("https://fixture/".length)))));
+  await assert.rejects(verifyPages(out+".state","https://fixture",async()=>new Response("changed")),/live Pages index differs/);
+  const retry=await publish({...resolved,sourceDir,out:join(dir,"retry"),stateDir:out+".state",releaseDate:"2027-01-02",gpgKeyId:"receiver@invalid",force:true});
+  assert.equal(retry.action,"noop");
+  assert.ok(await readFile(join(dir,"retry.state/new-package/state.json")));
+  await rm(join(out+".state",".pending.json"));
+  assert.equal(await assertPending(out+".state",b),false);
 });
 
 

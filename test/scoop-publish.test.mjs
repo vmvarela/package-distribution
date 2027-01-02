@@ -106,11 +106,16 @@ test("keeps architectures a release does not ship and refuses an untouched relea
   for (const arch of ["32bit", "arm64"]) rmSync(join(partial, sqlPipe.channels.scoop.assets[arch]));
   const kept = readFileSync(join(partial, "sha256sums.txt"), "utf8").split("\n").filter((l) => !/x86-windows|aarch64-windows/.test(l));
   writeFileSync(join(partial, "sha256sums.txt"), `${kept.join("\n").trimEnd()}\n`);
-  await publish({ catalog: sqlPipe, version: "0.28.0", sourceDir: partial, out: join(root, "o2"), stateDir: join(root, "o1.state"), arches: "64bit", testSubset: true });
+  const subset=structuredClone(sqlPipe);
+  subset.channels.scoop.architectures=["64bit"];
+  delete subset.channels.scoop.assets["32bit"];
+  delete subset.channels.scoop.assets["arm64"];
+  await publish({ catalog: subset, version: "0.28.0", sourceDir: partial, out: join(root, "o2"), stateDir: join(root, "o1.state") });
   const m = JSON.parse(readFileSync(join(root, "o2", manifestPath("sql-pipe")), "utf8"));
   assert.equal(m.version, "0.28.0");
   assert.match(m.architecture["64bit"].url, /v0\.28\.0\//);
   assert.match(m.architecture["32bit"].url, /v0\.27\.0\//, "a target without a candidate stays on the published version");
+  assert.equal(m.autoupdate,undefined);
 
   // Going back to an older release is refused before anything is written.
   await expectExit(

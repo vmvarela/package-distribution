@@ -39,11 +39,17 @@ function inspectDigest(ref) {
 }
 function verifyRegistryBinding(digest) {
   const raw = run("docker", ["buildx", "imagetools", "inspect", "--raw", `${meta.image}@${digest}`], { stdio: ["ignore", "pipe", "inherit"] });
-  const annotations = JSON.parse(raw).annotations ?? {};
+  const index=JSON.parse(raw);
+  const annotations = index.annotations ?? {};
   if (annotations["io.gh-distribute.checksums-sha256"] !== checksumBinding ||
       annotations["io.gh-distribute.catalog-sha256"] !== catalogBinding) {
     throw new Error("OCI version already exists with different or unverified distribution binding");
   }
+  if(!Array.isArray(index.manifests))throw new Error("OCI tag is not a platform index");
+  const runnable=index.manifests.filter(m=>m.annotations?.["vnd.docker.reference.type"]!=="attestation-manifest");
+  if(index.manifests.some(m=>m.annotations?.["vnd.docker.reference.type"]==="attestation-manifest"&&(m.platform?.os!=="unknown"||m.platform?.architecture!=="unknown"||!runnable.some(r=>r.digest===m.annotations?.["vnd.docker.reference.digest"]))))throw new Error("invalid OCI attestation descriptor");
+  const actual=runnable.map(m=>`${m.platform?.os}/${m.platform?.architecture}`).sort();
+  if(JSON.stringify(actual)!==JSON.stringify([...meta.platforms].sort()))throw new Error("OCI index contains unexpected platforms");
 }
 
 // Recover a push interrupted before its receipt without trusting annotations
@@ -55,10 +61,11 @@ function verifyUnrecordedImage(digest) {
     const id=run("docker",["create","--platform",platform,image],{stdio:["ignore","pipe","inherit"]});
     try{
       run("docker",["export","--output",path,id]);
-      const raw=run("docker",["inspect",id],{stdio:["ignore","pipe","inherit"]});
-      const {Config}=JSON.parse(raw)[0];
-      const keys=["Entrypoint","Cmd","User","WorkingDir","Env","Labels"];
-      return JSON.stringify(Object.fromEntries(keys.map(k=>[k,k==="Labels"&&Config[k]?Object.fromEntries(Object.entries(Config[k]).sort()):Config[k]])));
+      const raw=run("docker",["image","inspect",image],{stdio:["ignore","pipe","inherit"]});
+      const {Config,Os,Architecture}=JSON.parse(raw)[0];
+      if(`${Os}/${Architecture}`!==platform)throw new Error("OCI platform mismatch");
+      const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==="object"?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
+      return JSON.stringify(canonical(Config));
     }finally{run("docker",["rm",id]);}
   }
   try{
@@ -78,7 +85,7 @@ def contents(path):
         result={}
         for m in t:
             if m.name in result: raise ValueError("duplicate OCI filesystem path")
-            digest=hashlib.sha256(t.extractfile(m).read()).hexdigest() if m.isfile() else ""
+            digest=hashlib.file_digest(t.extractfile(m),"sha256").hexdigest() if m.isfile() else ""
             result[m.name]=(m.type,m.mode,m.uid,m.gid,m.linkname,digest)
         return result
 if contents(sys.argv[1]) != contents(sys.argv[2]): raise SystemExit("unrecorded OCI filesystem mismatch")
