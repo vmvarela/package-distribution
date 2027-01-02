@@ -125,6 +125,20 @@ test("keeps architectures a release does not ship and refuses an untouched relea
   );
   assert.equal(existsSync(join(root, "o3")), false);
 
+  // Receiver enrollment uses force to regenerate metadata, never to change history.
+  await expectExit(
+    publish({ catalog: sqlPipe, version: "0.27.0", sourceDir: fixture(root, sqlPipe, "0.27.0", (a) => `sql-pipe ${a}`), out: join(root, "forced-downgrade"), stateDir: join(root, "o2.state"), force: true }),
+    EXIT.version,
+    /older than published/,
+  );
+  await expectExit(
+    publish({ catalog: sqlPipe, version: "0.27.0", sourceDir: fixture(root, sqlPipe, "0.27.0", () => "changed bytes"), out: join(root, "forced-replacement"), stateDir: join(root, "o1.state"), force: true }),
+    EXIT.version,
+    /same version has different content/,
+  );
+  assert.equal(existsSync(join(root, "forced-downgrade")), false);
+  assert.equal(existsSync(join(root, "forced-replacement")), false);
+
   // Same version and hashes again: no output at all.
   const again = await publish({ catalog: sqlPipe, version: "0.27.0", sourceDir: fixture(root, sqlPipe, "0.27.0", (a) => `sql-pipe ${a}`), out: join(root, "o5"), stateDir: join(root, "o1.state") });
   assert.equal(again.action, "noop");

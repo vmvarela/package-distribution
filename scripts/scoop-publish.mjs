@@ -138,8 +138,8 @@ export async function publish({ catalog, version, sourceDir, out, stateDir, arch
     candidates.set(arch, { version, sha256: hash, asset: name });
   }
 
-  // An architecture cannot move backwards unless a maintainer forces it.
-  if (state && !force) {
+  // Rebuilding must never bypass version or content checks.
+  if (state) {
     for (const [arch, cand] of candidates) {
       const current = state.architectures?.[arch];
       if (current?.version === cand.version && current.sha256 !== cand.sha256) {

@@ -112,8 +112,8 @@ export async function publish({ catalog, version, sourceDir, out, stateDir, syst
     });
   }
 
-  // A system cannot move backwards unless a maintainer forces it: Nix would otherwise downgrade silently.
-  if (state && !force) {
+  // Rebuilding must never bypass version or content checks.
+  if (state) {
     for (const [system, cand] of candidates) {
       const current = state.systems?.[system];
       if (current?.version === cand.version && current.sha256 !== cand.sha256) {

@@ -114,7 +114,7 @@ Rules specific to Nix:
 - The receiver is the single writer of `versions.json`; the producer stops writing it in the same change. Two writers on one file was the duplication this platform exists to remove.
 - The state in `state/<package>/state.json` keeps the current version and per-system `sha256` and `url`. There is no `pool/` and no two-version retention: a `versions.json` can point at only one version per system.
 - A release that ships only some systems keeps the other systems on their previous version instead of deleting them, so `nix run` keeps working on the missing platforms.
-- Going back to an older release is refused (exit 2) unless `--force` is passed; re-running the same tag is a `noop` and writes nothing.
+- Going back to an older release or replacing its content is refused (exit 2), even with `--force`; re-running the same tag is a `noop` and writes nothing unless rebuilding is requested.
 - Nothing is signed and nothing is copied: `fetchurl` downloads the release asset and checks the `sha256` recorded here. Every asset is still downloaded and hashed against the release `sha256sums.txt` before the file is written.
 
 ## 3e. Scoop durable state
