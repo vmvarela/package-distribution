@@ -86,6 +86,7 @@ jobs:
         run: node --test test/rpm-publish.test.mjs
       - name: Run e2e in fedora:latest
         env:
+          GH_TOKEN: ${{ github.token }}
           RPM_E2E_RPMS: ${{ runner.temp }}/rpm-test
         run: scripts/e2e-rpm-docker.sh
 
