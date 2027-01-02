@@ -126,7 +126,7 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install wheel==0.48.0
-      - run: node --test test/native-package.test.mjs
+      - run: node --test test/native-package.test.mjs test/native-registry.test.mjs
       - name: Fetch and verify a real release, test OCI and wheel
         env:
           GH_TOKEN: ${{ github.token }}
@@ -150,6 +150,23 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/receiver-v2.yml
+    with:
+      publisher_sha: ${{ github.sha }}
+      channel: ${{ matrix.channel }}
+      track: stable
+      actor: receiver-fixture
+      simulate: true
+
+
+  native-v2-simulation:
+    if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [npm, pypi, oci]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native-stage-v2.yml
     with:
       publisher_sha: ${{ github.sha }}
       channel: ${{ matrix.channel }}

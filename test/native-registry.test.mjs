@@ -1,0 +1,61 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { inspectRegistry } from "../scripts/native-registry.mjs";
+const sha = "a".repeat(64);
+
+test("native registry refuses conflicting existing versions and resumes partial wheels", async () => {
+  const absent = async () => new Response(null, { status: 404 });
+  const expected = { digest: "sha512-test" };
+  assert.equal(await inspectRegistry("npm", "@owner/widget", "1.2.3", expected, absent), false);
+  assert.equal(await inspectRegistry("npm", "@owner/widget", "1.2.3", expected,
+    async () => Response.json({ version: "1.2.3", dist: { integrity: expected.digest } })), true);
+  await assert.rejects(inspectRegistry("npm", "@owner/widget", "1.2.3", expected,
+    async () => Response.json({ version: "1.2.3", dist: { integrity: "other" } })), /different bytes/);
+  const files = { "widget-a.whl": sha, "widget-b.whl": sha };
+  const entry = filename => ({ filename, digests: { sha256: sha } });
+  assert.equal(await inspectRegistry("pypi", "widget", "1.2.3", { files },
+    async () => Response.json({ urls: [entry("widget-a.whl")] })), false);
+  assert.equal(await inspectRegistry("pypi", "widget", "1.2.3", { files },
+    async () => Response.json({ urls: Object.keys(files).map(entry) })), true);
+  await assert.rejects(inspectRegistry("pypi", "widget", "1.2.3", { files },
+    async () => Response.json({ urls: [entry("unknown.whl")] })), /conflicting/);
+  await assert.rejects(inspectRegistry("pypi", "widget", "1.2.3", { files },
+    async () => new Response(null, { status: 403 })), /lookup failed/);
+});
+
+test("OCI bound preview reuses verified immutable manifest without publishing or latest", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "oci-reconcile-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const bin = join(dir, "bin");
+  await mkdir(bin);
+  await writeFile(join(dir, "image.json"), JSON.stringify({
+    image: "ghcr.io/owner/widget", repo: "owner/widget", license: "MIT", platforms: ["linux/amd64", "linux/arm64"], version: "1.2.3-rc.1",
+  }));
+  const digest = "sha256:" + sha;
+  await writeFile(join(bin, "docker"), `#!/bin/sh
+echo "$*" >> "$CALLS"
+if [ "$1" = login ]; then cat >/dev/null; exit 0; fi
+case "$*" in
+  *"--format"*) printf '{"digest":"%s"}\\n' "$DIGEST" ;;
+  *"--raw"*) printf '{"annotations":{"io.gh-distribute.checksums-sha256":"%s","io.gh-distribute.catalog-sha256":"%s"}}\\n' "$ACTUAL_CHECKSUM" "$CATALOG" ;;
+  *) exit 99 ;;
+esac
+`, { mode: 0o755 });
+  const calls = join(dir, "calls"), output = join(dir, "out");
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, GH_TOKEN: "dummy", GITHUB_ACTOR: "dummy", CALLS: calls, GITHUB_OUTPUT: output,
+    DIGEST: digest, DISTRIBUTION_CHECKSUMS_SHA256: sha, DISTRIBUTION_CATALOG_SHA256: sha, ACTUAL_CHECKSUM: sha, CATALOG: sha };
+  let r = spawnSync(process.execPath, ["scripts/native-oci-publish.mjs", dir], { env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(await readFile(output, "utf8"), new RegExp(digest));
+  const log = await readFile(calls, "utf8");
+  assert.doesNotMatch(log, /--push|:latest|imagetools create/);
+  r = spawnSync(process.execPath, ["scripts/native-oci-publish.mjs", dir], { env: { ...env, ACTUAL_CHECKSUM: "b".repeat(64) }, encoding: "utf8" });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /different or unverified/);
+  assert.doesNotMatch(await readFile(calls, "utf8"), /--push|:latest|imagetools create/);
+});
+
