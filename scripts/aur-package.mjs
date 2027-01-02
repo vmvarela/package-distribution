@@ -69,7 +69,10 @@ async function main(){
     try{return JSON.parse(execFileSync("gh",["api","repos/"+process.env.GITHUB_REPOSITORY+"/contents/state/native/aur/"+plan.catalog.project+"/"+version+".json","-H","Accept: application/vnd.github.raw+json"],{encoding:"utf8",stdio:["ignore","pipe","pipe"]}));}
     catch(e){if(String(e.stderr).includes("HTTP 404"))return null;throw e;}
   };
-  const state=await inspectAur(plan,await readFile(candidate),fetch,lookup);
+  const bytes=await readFile(candidate);
+  const state=await inspectAur(plan,bytes,fetch,lookup);
+  const prior=await readFile(join(dir,"prior-receipt.json"),"utf8").then(JSON.parse).catch(e=>{if(e.code==="ENOENT")return null;throw e;});
+  if(prior&&(!state.complete||prior.digest!=="sha256:"+sha256(bytes)))throw new Error("recorded AUR publication missing or changed");
   const [_,name,email]=config.author.match(/^(.+) <([^<>\s]+@[^<>\s]+)>$/);
   await writeFile(join(dir,"aur-previous"),state.previous??"complete");
   await writeFile(process.env.GITHUB_OUTPUT,`pending=${!state.complete}\nname=${name}\nemail=${email}\n`,{flag:"a"});

@@ -10,7 +10,7 @@ permissions:
   contents: read
 concurrency:
   group: native-distribution
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   stage:
@@ -118,7 +118,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DISTRIBUTION_CHECKSUMS_SHA256: ${{ needs.stage.outputs.checksums_sha256 }}
           DISTRIBUTION_CATALOG_SHA256: ${{ needs.stage.outputs.catalog_sha256 }}
-        run: node publisher/scripts/native-oci-publish.mjs handoff/candidate
+        run: node publisher/scripts/native-oci-publish.mjs handoff/candidate handoff/prior-receipt.json
       - env:
           DIGEST: ${{ steps.registry.outputs.digest }}
         run: node publisher/scripts/native-registry.mjs verify handoff "$DIGEST"
