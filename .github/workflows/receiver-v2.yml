@@ -15,6 +15,9 @@ on:
       publisher_sha:
         type: string
         required: true
+      legacy_catalog_sha:
+        type: string
+        default: ""
       simulate:
         type: boolean
         default: false
@@ -47,9 +50,11 @@ jobs:
       - name: Validate publisher pin
         env:
           PUBLISHER_SHA: ${{ inputs.publisher_sha }}
+          LEGACY_SHA: ${{ inputs.legacy_catalog_sha }}
         run: |
           set -euo pipefail
           [[ "$PUBLISHER_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ -z "$LEGACY_SHA" || "$LEGACY_SHA" =~ ^[0-9a-f]{40}$ ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.simulate && github.sha || github.event.repository.default_branch }}
@@ -62,6 +67,14 @@ jobs:
           repository: vmvarela/package-distribution
           ref: ${{ inputs.publisher_sha }}
           path: publisher
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: inputs.legacy_catalog_sha != ''
+        with:
+          repository: vmvarela/package-distribution
+          ref: ${{ inputs.legacy_catalog_sha }}
+          path: legacy-catalog
+          sparse-checkout: catalog
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -84,7 +97,7 @@ jobs:
         run: |
           set -euo pipefail
           jq -c '.client_payload | {package,version,track,channel,catalog_sha256,checksums_sha256}' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/request.json"
-          force=$(node publisher/scripts/receiver-state.mjs guard "$CHANNEL" . "$GITHUB_REPOSITORY" "$RUNNER_TEMP/request.json" "$CATALOG_FILE" publisher/catalog)
+          force=$(node publisher/scripts/receiver-state.mjs guard "$CHANNEL" . "$GITHUB_REPOSITORY" "$RUNNER_TEMP/request.json" "$CATALOG_FILE" legacy-catalog/catalog)
           echo "force=$force" >> "$GITHUB_OUTPUT"
       - name: Require dynamic Nix exposure or initialize it
         if: inputs.channel == 'nix'
