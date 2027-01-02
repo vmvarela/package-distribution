@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { EXIT, PublishError, decideAction, downloadRelease, nextArchitectures, parseSha256Sums, parseVersion, sha256 } from "./apt-publish.mjs";
+import { assertSource, EXIT, PublishError, decideAction, downloadRelease, nextArchitectures, parseSha256Sums, parseVersion, sha256 } from "./apt-publish.mjs";
 import { APK_ARCHES, validateCatalog } from "./validate-catalog.mjs";
 
 const run = promisify(execFile);
@@ -165,6 +165,7 @@ export async function publish({ catalog, version, sourceDir, out, stateDir, arch
   }
   const states = await readStates(stateDir);
   const state = states.get(channel.package) ?? null;
+  assertSource(state,catalog.repo);
 
   let sums;
   try {
@@ -253,7 +254,7 @@ export async function publish({ catalog, version, sourceDir, out, stateDir, arch
   for (const [pkg, next] of plan) {
     const dir = pkgStateDir(stateOut, pkg);
     await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, "state.json"), `${JSON.stringify({ schema_version: 1, package: pkg, architectures: next }, null, 2)}\n`);
+    await writeFile(join(dir, "state.json"), `${JSON.stringify({ schema_version: 1, package: pkg, source_repo: pkg===channel.package?catalog.repo:states.get(pkg)?.source_repo, architectures: next }, null, 2)}\n`);
   }
 
   await writeFile(join(out, ".complete"), `${shadow ? "shadow " : ""}${action} ${version}\n`);

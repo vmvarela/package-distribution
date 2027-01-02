@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { EXIT, PublishError, downloadRelease, parseSha256Sums, parseVersion, sha256 } from "./apt-publish.mjs";
+import { assertSource, EXIT, PublishError, downloadRelease, parseSha256Sums, parseVersion, sha256 } from "./apt-publish.mjs";
 import { NIX_SYSTEMS, validateCatalog } from "./validate-catalog.mjs";
 
 const SYSTEMS = NIX_SYSTEMS;
@@ -83,6 +83,7 @@ export async function publish({ catalog, version, sourceDir, out, stateDir, syst
   }
   const states = await readStates(stateDir);
   const state = states.get(channel.package) ?? null;
+  assertSource(state,catalog.repo);
 
   let sums;
   try {
@@ -111,8 +112,8 @@ export async function publish({ catalog, version, sourceDir, out, stateDir, syst
     });
   }
 
-  // A system cannot move backwards unless a maintainer forces it: Nix would otherwise downgrade silently.
-  if (state && !force) {
+  // Rebuilding must never bypass version or content checks.
+  if (state) {
     for (const [system, cand] of candidates) {
       const current = state.systems?.[system];
       if (current?.version === cand.version && current.sha256 !== cand.sha256) {
@@ -148,7 +149,7 @@ export async function publish({ catalog, version, sourceDir, out, stateDir, syst
   await mkdir(dir, { recursive: true });
   await writeFile(
     join(dir, "state.json"),
-    `${JSON.stringify({ schema_version: 1, package: channel.package, version, systems: ordered }, null, 2)}\n`,
+    `${JSON.stringify({ schema_version: 1, package: channel.package, source_repo: catalog.repo, version, systems: ordered }, null, 2)}\n`,
   );
 
   await writeFile(join(out, ".complete"), `${noop ? "rebuild" : "promote"} ${version}\n`);

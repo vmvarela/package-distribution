@@ -16,9 +16,9 @@ export const PYPI_PLATFORMS = [
   "macosx_13_0_x86_64", "macosx_13_0_arm64", "win_amd64", "win_arm64", "win32",
 ];
 export const OCI_PLATFORMS = ["amd64", "arm64"];
-const NATIVE_CHANNELS = ["npm", "pypi", "oci"];
+const NATIVE_CHANNELS = ["npm", "pypi", "oci", "aur"];
 const CHANNELS = { apt: APT_ARCHES, rpm: RPM_ARCHES, apk: APK_ARCHES, nix: NIX_SYSTEMS, scoop: SCOOP_ARCHES,
-  npm: NPM_PLATFORMS, pypi: PYPI_PLATFORMS, oci: OCI_PLATFORMS };
+  npm: NPM_PLATFORMS, pypi: PYPI_PLATFORMS, oci: OCI_PLATFORMS, aur: RPM_ARCHES };
 const SIMPLE_NAME = /^[A-Za-z0-9._-]+$/;
 const OWNER_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
@@ -107,12 +107,16 @@ function validateChannel(channel, p, archList, errors, versionInName = true, nam
     required.push("description", "license");
     optional.splice(1, 2);
     if (name === "npm") optional.push("author", "keywords");
+ if(name==="aur"){required.push("author");optional.push("manpage","previous_sha256");}
   }
   checkKeys(channel, required, p, errors, optional);
   if (typeof channel.repo !== "string" || !OWNER_REPO.test(channel.repo)) errors.push(`${p}.repo: must be owner/name`);
   const packagePattern = name === "npm" ? /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/ :
     NATIVE_CHANNELS.includes(name) ? /^[a-z0-9][a-z0-9._-]*$/ : SIMPLE_NAME;
   if (typeof channel.package !== "string" || !packagePattern.test(channel.package)) errors.push(`${p}.package: invalid package name`);
+  if (name==="aur" && (typeof channel.author!=="string" || !/^[^<>\r\n]+ <[^<>\s]+@[^<>\s]+>$/.test(channel.author))) errors.push(`${p}.author: expected Name <email>`);
+  if ("manpage" in channel && (typeof channel.manpage!=="string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*\.1\.gz$/.test(channel.manpage))) errors.push(`${p}.manpage: invalid compressed manual`);
+  if ("previous_sha256" in channel && (typeof channel.previous_sha256!=="string" || !/^[0-9a-f]{64}$/.test(channel.previous_sha256))) errors.push(`${p}.previous_sha256: invalid digest`);
   if ("author" in channel && (typeof channel.author !== "string" || !channel.author.trim())) errors.push(`${p}.author: must be a non-empty string`);
   if ("keywords" in channel && (!Array.isArray(channel.keywords) || !channel.keywords.every(k => typeof k === "string" && k.trim()))) errors.push(`${p}.keywords: must be an array of non-empty strings`);
   for (const key of ["description", "license"]) {

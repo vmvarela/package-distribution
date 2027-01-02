@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { resolveEnvelope, verifySourceManifest, downloadVerifiedRelease } from "../scripts/receiver-v2.mjs";
 import { validateCatalog } from "../scripts/validate-catalog.mjs";
 import { publish as scoop } from "../scripts/scoop-publish.mjs";
+import { assertPending,writePagesMarker,verifyPages,verifyLegacyIndex,enrollSource } from "../scripts/receiver-state.mjs";
 import { publish as nix } from "../scripts/nix-publish.mjs";
 
 const hash = data => createHash("sha256").update(data).digest("hex");
@@ -76,6 +77,9 @@ for (const [channel, publish, path] of [["scoop", scoop, p => `bucket/${p}.json`
     assert.equal((await stage("first", "first bytes", "first", "empty")).action, "promote");
     assert.equal((await stage("second", "second bytes", "second", "first.state")).action, "promote");
     assert.equal((await stage("second", "second bytes", "repeat", "second.state")).action, "noop");
+    const takeover=edit(event(channel,"second"),c=>{c.repo="other/producer";});
+    const stolen=resolveEnvelope(takeover,options(channel));
+    await assert.rejects(publish({...stolen,version:"2.0.0",sourceDir:join(dir,"second-source"),out:join(dir,"stolen"),stateDir:join(dir,"second.state")}),/another source repository/);
     const previous = JSON.parse(await readFile(join(dir, "second.state/first/state.json"), "utf8"));
     assert.equal(previous.version, "1.2.3");
     assert.ok((await readFile(join(dir, "second", path("second")), "utf8")).includes("1.2.3"));
@@ -125,6 +129,28 @@ test("APT: envelope stages a signed index for a new package without a catalog PR
   assert.equal(repeated.action, "noop");
   execFileSync(process.execPath, ["scripts/receiver-index.mjs", "apt", receiver, out]);
   assert.match(await readFile(join(out, "index.html"), "utf8"), /new-package/);
+  await writeFile(join(out,"key.gpg"),await readFile(join(out,"key.asc")));
+  await writePagesMarker("apt",out);
+  const fetchSite=async url=>{
+    try{return new Response(await readFile(join(out,url.slice("https://fixture/".length))));}
+    catch(e){if(e.code==="ENOENT")return new Response(null,{status:404});throw e;}
+  };
+  await verifyLegacyIndex("apt",out+".state","https://fixture",fetchSite);
+  await assert.rejects(verifyLegacyIndex("apt",out+".state","https://fixture",async url=>url.endsWith("binary-amd64/Packages")?new Response("Package: extra\nVersion: 1.0.0\nSHA256: bad\n"):fetchSite(url)),/legacy live index differs/);
+  const a={package:"new-package",version:"1.2.3"}, b={package:"another",version:"1.2.3"};
+  await writeFile(join(out+".state",".pending.json"),JSON.stringify(a));
+  assert.equal(await assertPending(out+".state",a),true);
+  await assert.rejects(assertPending(out+".state",b),/another Pages deployment/);
+  await assert.rejects(verifyPages(out+".state","https://fixture",async()=>new Response("old deployed index")),/live Pages index differs/);
+  assert.equal(await assertPending(out+".state",a),true);
+  await verifyPages(out+".state","https://fixture",fetchSite);
+  await assert.rejects(assertPending(out+".state",b),/another Pages deployment/);
+  await assert.rejects(verifyPages(out+".state","https://fixture",async()=>new Response("changed")),/live Pages index differs/);
+  const retry=await publish({...resolved,sourceDir,out:join(dir,"retry"),stateDir:out+".state",releaseDate:"2027-01-02",gpgKeyId:"receiver@invalid",force:true});
+  assert.equal(retry.action,"noop");
+  assert.ok(await readFile(join(dir,"retry.state/new-package/state.json")));
+  await rm(join(out+".state",".pending.json"));
+  assert.equal(await assertPending(out+".state",b),false);
 });
 
 
@@ -156,3 +182,36 @@ test("download once and reject mutated checksum manifest after planning", async 
   await assert.rejects(downloadVerifiedRelease(resolved, "scoop"), /checksum manifest changed/);
 });
 
+
+test("whole-receiver enrollment checks RPM/APK inventory on every architecture",async t=>{
+  const {spawnSync}=await import("node:child_process");
+  const {gzipSync}=await import("node:zlib");
+  const dir=await mkdtemp(join(tmpdir(),"legacy-index-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const state=join(dir,"state");
+  await mkdir(join(state,"widget"),{recursive:true});
+  await writeFile(join(state,"widget/state.json"),JSON.stringify({architectures:{x86_64:[{version:"1.2.3",sha256:hash("data")}]}}));
+  const rpmFetch=async url=>{
+    if(url.includes("aarch64/"))return new Response(null,{status:404});
+    if(url.endsWith("repomd.xml"))return new Response('<data type="primary"><location href="repodata/primary.xml.gz"/></data>');
+    return new Response(gzipSync('<package type="rpm"><name>widget</name><version epoch="0" ver="1.2.3" rel="1"/></package>'));
+  };
+  await verifyLegacyIndex("rpm",state,"https://fixture",rpmFetch);
+  await assert.rejects(verifyLegacyIndex("rpm",state,"https://fixture",async url=>url.endsWith("primary.xml.gz")?new Response(gzipSync('<package type="rpm"><name>unexpected</name><version ver="1.2.3"/></package>')):rpmFetch(url)),/legacy live index differs/);
+  await writeFile(join(dir,"APKINDEX"),"P:widget\nV:1.2.3\n");
+  assert.equal(spawnSync("tar",["-czf",join(dir,"APKINDEX.tar.gz"),"-C",dir,"APKINDEX"]).status,0);
+  const apkFetch=async url=>url.includes("aarch64/")?new Response(null,{status:404}):new Response(await readFile(join(dir,"APKINDEX.tar.gz")));
+  await verifyLegacyIndex("apk",state,"https://fixture",apkFetch);
+});
+
+test("legacy source enrollment uses reviewed old catalog and never adopts another source",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"legacy-source-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+  await mkdir(join(dir,"state/widget"),{recursive:true});await mkdir(join(dir,"old-catalog"));
+  await writeFile(join(dir,"state/widget/state.json"),JSON.stringify({package:"widget"}));
+  const old={repo:"upstream/first",channels:{nix:{repo:"owner/receiver",package:"widget"}}};
+  await writeFile(join(dir,"old-catalog/old.json"),JSON.stringify(old));
+  await assert.rejects(enrollSource(join(dir,"state"),{...old,repo:"upstream/second"},"nix",join(dir,"old-catalog")),/not uniquely enrolled/);
+  assert.equal(await enrollSource(join(dir,"state"),old,"nix",join(dir,"old-catalog")),true);
+  assert.equal(await enrollSource(join(dir,"state"),old,"nix",join(dir,"old-catalog")),false);
+  assert.equal(JSON.parse(await readFile(join(dir,"state/widget/state.json"),"utf8")).source_repo,"upstream/first");
+});

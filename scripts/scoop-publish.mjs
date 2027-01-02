@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { EXIT, PublishError, downloadRelease, parseSha256Sums, parseVersion, sha256 } from "./apt-publish.mjs";
+import { assertSource, EXIT, PublishError, downloadRelease, parseSha256Sums, parseVersion, sha256 } from "./apt-publish.mjs";
 import { SCOOP_ARCHES, validateCatalog } from "./validate-catalog.mjs";
 
 const ARCHES = SCOOP_ARCHES;
@@ -67,8 +67,8 @@ const sameArches = (state, candidates) => {
 export function manifest({ catalog, version, architectures }) {
   const channel = catalog.channels.scoop;
   // Each architecture keeps its own version: a release that ships one Windows target carries the others over.
-  const download = (arch, version) =>
-    `https://github.com/${catalog.repo}/releases/download/v${version}/${architectureAsset(catalog, arch, version)}#/${channel.package}.exe`;
+  const download = (asset, version) =>
+    `https://github.com/${catalog.repo}/releases/download/v${version}/${asset}#/${channel.package}.exe`;
   const ordered = Object.fromEntries(ARCHES.filter((a) => a in architectures).map((a) => [a, architectures[a]]));
   return `${JSON.stringify(
     {
@@ -77,14 +77,16 @@ export function manifest({ catalog, version, architectures }) {
       homepage: `https://github.com/${catalog.repo}`,
       license: channel.license,
       architecture: Object.fromEntries(
-        Object.entries(ordered).map(([arch, info]) => [arch, { url: download(arch, info.version), hash: info.sha256 }]),
+        Object.entries(ordered).map(([arch, info]) => [arch, { url: download(info.asset, info.version), hash: info.sha256 }]),
       ),
       bin: `${channel.package}.exe`,
-      checkver: "github",
-      autoupdate: {
-        architecture: Object.fromEntries(Object.keys(ordered).map((arch) => [arch, { url: download(arch, "$version") }])),
-        hash: { url: `https://github.com/${catalog.repo}/releases/download/v$version/${catalog.checksums}` },
-      },
+      ...(Object.keys(ordered).every(arch=>channel.assets[arch] && ordered[arch].version===version) ? {
+        checkver: "github",
+        autoupdate: {
+          architecture: Object.fromEntries(Object.keys(ordered).map(arch=>[arch,{url:download(architectureAsset(catalog,arch,"$version"),"$version")}])),
+          hash:{url:`https://github.com/${catalog.repo}/releases/download/v$version/${catalog.checksums}`},
+        },
+      } : {}),
     },
     null,
     4,
@@ -111,6 +113,7 @@ export async function publish({ catalog, version, sourceDir, out, stateDir, arch
   }
   const states = await readStates(stateDir);
   const state = states.get(channel.package) ?? null;
+  assertSource(state,catalog.repo);
 
   let sums;
   try {
@@ -135,8 +138,8 @@ export async function publish({ catalog, version, sourceDir, out, stateDir, arch
     candidates.set(arch, { version, sha256: hash, asset: name });
   }
 
-  // An architecture cannot move backwards unless a maintainer forces it.
-  if (state && !force) {
+  // Rebuilding must never bypass version or content checks.
+  if (state) {
     for (const [arch, cand] of candidates) {
       const current = state.architectures?.[arch];
       if (current?.version === cand.version && current.sha256 !== cand.sha256) {
@@ -171,7 +174,7 @@ export async function publish({ catalog, version, sourceDir, out, stateDir, arch
   await mkdir(dir, { recursive: true });
   await writeFile(
     join(dir, "state.json"),
-    `${JSON.stringify({ schema_version: 1, package: channel.package, version, architectures: ordered }, null, 2)}\n`,
+    `${JSON.stringify({ schema_version: 1, package: channel.package, source_repo: catalog.repo, version, architectures: ordered }, null, 2)}\n`,
   );
 
   await writeFile(join(out, ".complete"), `${noop ? "rebuild" : "promote"} ${version}\n`);

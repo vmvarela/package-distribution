@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { inspectAur } from "./aur-package.mjs";
 import { pathToFileURL } from "node:url";
 
 const hash = (bytes, algorithm = "sha256", encoding = "hex") => createHash(algorithm).update(bytes).digest(encoding);
@@ -45,15 +46,29 @@ async function main() {
   const [mode, dir, ociDigest] = process.argv.slice(2);
   const plan = JSON.parse(await readFile(join(dir, "plan.json"), "utf8"));
   const { catalog, channel, version, track, checksumSHA256, catalogSHA256 } = plan;
-  if (!["npm","pypi","oci"].includes(channel)) throw new Error("unsupported native registry");
+  const prior=await readFile(join(dir,"prior-receipt.json"),"utf8").then(JSON.parse).catch(e=>{if(e.code==="ENOENT")return null;throw e;});
+  if (!["npm","pypi","oci","aur"].includes(channel)) throw new Error("unsupported native registry");
   const registry = channel === "oci" ? catalog.channels.oci.repo.toLowerCase() : catalog.channels[channel].package;
   let expected;
   if (channel === "oci") {
     if (mode !== "verify" || !/^sha256:[0-9a-f]{64}$/.test(ociDigest ?? "")) throw new Error("verified OCI manifest digest required");
     expected = { digest: ociDigest };
+    if(prior&&prior.digest!==ociDigest) throw new Error("recorded OCI digest changed");
+  } else if(channel==="aur") {
+    if(mode!=="verify") throw new Error("AUR requires dedicated precheck");
+    const bytes=await readFile(join(dir,"candidate","PKGBUILD"));
+    expected={digest:"sha256:"+hash(bytes)};
+    let complete=false;
+    for(let i=0;i<4;i++){
+      try {complete=(await inspectAur(plan,bytes)).complete;} catch(e){if(i===3)throw e;}
+      if(complete) break;
+      if(i<3) await new Promise(resolve=>setTimeout(resolve,5000));
+    }
+    if(!complete) throw new Error("AUR publication not verified");
   } else {
     expected = await expectedArtifacts(channel, dir);
     let complete = await inspectRegistry(channel, registry, version, expected);
+    if(prior&&(!complete||(channel==="npm"?prior.digest!==expected.digest:JSON.stringify(prior.files)!==JSON.stringify(expected.files))))throw new Error("recorded registry publication missing or changed; no publication");
     if (mode === "check") {
       await writeFile(process.env.GITHUB_OUTPUT, `pending=${!complete}\n`, { flag: "a" });
       return;

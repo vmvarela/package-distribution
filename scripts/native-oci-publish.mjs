@@ -1,6 +1,7 @@
 // Publish a verified OCI context using the caller repository's GITHUB_TOKEN.
-import { readFileSync, appendFileSync } from "node:fs";
+import { readFileSync, appendFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { releaseTrack } from "./apt-publish.mjs";
 
@@ -38,15 +39,66 @@ function inspectDigest(ref) {
 }
 function verifyRegistryBinding(digest) {
   const raw = run("docker", ["buildx", "imagetools", "inspect", "--raw", `${meta.image}@${digest}`], { stdio: ["ignore", "pipe", "inherit"] });
-  const annotations = JSON.parse(raw).annotations ?? {};
+  const index=JSON.parse(raw);
+  const annotations = index.annotations ?? {};
   if (annotations["io.gh-distribute.checksums-sha256"] !== checksumBinding ||
       annotations["io.gh-distribute.catalog-sha256"] !== catalogBinding) {
     throw new Error("OCI version already exists with different or unverified distribution binding");
   }
+  if(!Array.isArray(index.manifests))throw new Error("OCI tag is not a platform index");
+  const runnable=index.manifests.filter(m=>m.annotations?.["vnd.docker.reference.type"]!=="attestation-manifest");
+  if(index.manifests.some(m=>m.annotations?.["vnd.docker.reference.type"]==="attestation-manifest"&&(m.platform?.os!=="unknown"||m.platform?.architecture!=="unknown"||!runnable.some(r=>r.digest===m.annotations?.["vnd.docker.reference.digest"]))))throw new Error("invalid OCI attestation descriptor");
+  const actual=runnable.map(m=>`${m.platform?.os}/${m.platform?.architecture}`).sort();
+  if(JSON.stringify(actual)!==JSON.stringify([...meta.platforms].sort()))throw new Error("OCI index contains unexpected platforms");
 }
 
+// Recover a push interrupted before its receipt without trusting annotations
+// alone. Rebuild a local expected image, export both containers without
+// executing either, and compare the entire filesystem and runtime config.
+function verifyUnrecordedImage(digest) {
+  const temp=mkdtempSync(join(tmpdir(),"oci-verify-"));
+  function capture(image,platform,path){
+    const id=run("docker",["create","--platform",platform,image],{stdio:["ignore","pipe","inherit"]});
+    try{
+      run("docker",["export","--output",path,id]);
+      const raw=run("docker",["image","inspect",image],{stdio:["ignore","pipe","inherit"]});
+      const {Config,Os,Architecture}=JSON.parse(raw)[0];
+      if(`${Os}/${Architecture}`!==platform)throw new Error("OCI platform mismatch");
+      const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==="object"?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
+      return JSON.stringify(canonical(Config));
+    }finally{run("docker",["rm",id]);}
+  }
+  try{
+    run("docker",["buildx","create","--driver","docker-container","--use"]);
+    for(const platform of meta.platforms){
+      const remote=meta.image+"@"+digest, local="native-package:verify";
+      run("docker",["pull","--platform",platform,remote]);
+      run("docker",["buildx","build","--platform",platform,"--load","--tag",local,
+        "--label",`org.opencontainers.image.source=https://github.com/${meta.repo}`,
+        "--label",`org.opencontainers.image.version=${meta.version}`,
+        "--label",`org.opencontainers.image.licenses=${meta.license}`,context]);
+      const a=join(temp,"expected.tar"), b=join(temp,"remote.tar");
+      if(capture(local,platform,a)!==capture(remote,platform,b))throw new Error("unrecorded OCI runtime config mismatch");
+      run("python3",["-c",`import sys,tarfile,hashlib
+def contents(path):
+    with tarfile.open(path) as t:
+        result={}
+        for m in t:
+            if m.name in result: raise ValueError("duplicate OCI filesystem path")
+            digest=hashlib.file_digest(t.extractfile(m),"sha256").hexdigest() if m.isfile() else ""
+            result[m.name]=(m.type,m.mode,m.uid,m.gid,m.linkname,digest)
+        return result
+if contents(sys.argv[1]) != contents(sys.argv[2]): raise SystemExit("unrecorded OCI filesystem mismatch")
+`,a,b]);
+    }
+  }finally{rmSync(temp,{recursive:true,force:true});}
+}
+
+const priorFile=process.argv[3];
+const prior=priorFile&&existsSync(priorFile)?JSON.parse(readFileSync(priorFile,"utf8")):null;
 let digest = bound ? inspectDigest(tagged) : null;
-if (digest) verifyRegistryBinding(digest);
+if(prior&&(!bound||prior.channel!=="oci"||prior.version!==meta.version||prior.source.toLowerCase()!==meta.repo.toLowerCase()||prior.registry!==meta.image.slice(8)||prior.checksums_sha256!==checksumBinding||prior.catalog_sha256!==catalogBinding||prior.digest!==digest))throw new Error("recorded OCI tag missing or changed; no publication");
+if (digest) {verifyRegistryBinding(digest);if(!prior) verifyUnrecordedImage(digest);}
 else {
   run("docker", ["buildx", "create", "--driver", "docker-container", "--use"]);
   const native = process.arch === "arm64" ? "linux/arm64" : "linux/amd64";

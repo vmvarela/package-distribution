@@ -30,12 +30,14 @@ async function fixture(t, channelName) {
 
 test("npm metadata, architecture mappings and CLI name preserved", async t => {
   const f = await fixture(t, "npm");
+  f.catalog.channels.npm.repo="vmvarela/distributor";
   await stage(f);
   const manifest = JSON.parse(await readFile(join(f.out, "package.json")));
   assert.equal(manifest.name, "@vmvarela/sql-pipe");
   assert.equal(manifest.version, version);
   assert.deepEqual(manifest.bin, { "sql-pipe": "bin/launcher.js" });
-  assert.equal(manifest.repository.url, "git+https://github.com/vmvarela/sql-pipe.git");
+  assert.equal(manifest.repository.url, "git+https://github.com/vmvarela/distributor.git");
+  assert.equal(manifest.homepage,"https://github.com/vmvarela/sql-pipe");
   assert.equal(await readFile(join(f.out, "bin", "native", "win32-arm64.exe"), "utf8"), "example sql-pipe-aarch64-windows.exe\n");
   assert.equal((await readdir(join(f.out, "bin", "native"))).length, 10);
 });

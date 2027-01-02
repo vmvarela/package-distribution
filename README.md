@@ -164,7 +164,7 @@ node scripts/nix-publish.mjs --catalog catalog/sql-pipe.json --version X.Y.Z \
 ```
 
 - The output is `<dir>/pkgs/<package>/versions.json` plus `<dir>/.complete`, so the destination workflow copies the file into its checkout and commits it. There is no site, no metadata tooling and no signing: `fetchurl` checks the recorded `sha256`.
-- Every asset is downloaded and hashed against the release `sha256sums.txt` first. Systems a release does not ship keep their previous version; an older release is refused (exit `2`) unless `--force` is given, and the same tag again is a `noop` that writes nothing.
+- Every asset is downloaded and hashed against the release `sha256sums.txt` first. Systems a release does not ship keep their previous version; an older release or changed bytes for the same release are refused (exit `2`), even with `--force`. The same tag again is a `noop` that writes nothing unless rebuilding is requested.
 - The durable state is `state/<package>/state.json`: version, and per-system `sha256` and `url`. No pool and no retention, because one JSON file cannot reference two versions.
 - Tests: `node --test test/nix-publish.test.mjs` runs everywhere (synthetic fixtures, standard library only). One real run against a published release: `--source github`.
 
@@ -180,7 +180,7 @@ node scripts/scoop-publish.mjs --catalog catalog/sql-pipe.json --version X.Y.Z \
 - The manifest keeps the shape the producers wrote: same key order, four-space indent, `#/<package>.exe` URL fragment, `checkver: github` and the `autoupdate` block. That is what makes the writer swap invisible to `scoop install`.
 - `description` and `license` come from the catalog channel, so package metadata stays in one file.
 - Windows assets carry no version in the name, so each architecture's URL uses the version recorded for that architecture: a release that omits one architecture keeps the previous version and URL for it.
-- No pool and no signing: a bucket trusts its repository, and the manifest hash protects the download. `--force` rewrites the manifest of a noop version.
+- No pool and no signing: a bucket trusts its repository, and the manifest hash protects the download. `--force` rewrites the manifest of a noop version, never bypassing downgrade or same-version hash checks.
 - Tests: `node --test test/scoop-publish.test.mjs` runs without external tools.
 
 CI (`.github/workflows/ci.yml`): syntax checks, catalog tests and validation, publisher tests with `APT_PUBLISH_TEST_REQUIRE_TOOLS=1`, and the APT Docker e2e on one job, plus the RPM publisher tests and Docker e2e on another, the APK publisher tests and Docker e2e in an Alpine job, and the Nix receiver tests in the validate job. All have read-only permissions and no secrets.

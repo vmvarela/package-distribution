@@ -106,11 +106,16 @@ test("keeps architectures a release does not ship and refuses an untouched relea
   for (const arch of ["32bit", "arm64"]) rmSync(join(partial, sqlPipe.channels.scoop.assets[arch]));
   const kept = readFileSync(join(partial, "sha256sums.txt"), "utf8").split("\n").filter((l) => !/x86-windows|aarch64-windows/.test(l));
   writeFileSync(join(partial, "sha256sums.txt"), `${kept.join("\n").trimEnd()}\n`);
-  await publish({ catalog: sqlPipe, version: "0.28.0", sourceDir: partial, out: join(root, "o2"), stateDir: join(root, "o1.state"), arches: "64bit", testSubset: true });
+  const subset=structuredClone(sqlPipe);
+  subset.channels.scoop.architectures=["64bit"];
+  delete subset.channels.scoop.assets["32bit"];
+  delete subset.channels.scoop.assets["arm64"];
+  await publish({ catalog: subset, version: "0.28.0", sourceDir: partial, out: join(root, "o2"), stateDir: join(root, "o1.state") });
   const m = JSON.parse(readFileSync(join(root, "o2", manifestPath("sql-pipe")), "utf8"));
   assert.equal(m.version, "0.28.0");
   assert.match(m.architecture["64bit"].url, /v0\.28\.0\//);
   assert.match(m.architecture["32bit"].url, /v0\.27\.0\//, "a target without a candidate stays on the published version");
+  assert.equal(m.autoupdate,undefined);
 
   // Going back to an older release is refused before anything is written.
   await expectExit(
@@ -119,6 +124,20 @@ test("keeps architectures a release does not ship and refuses an untouched relea
     /older than published/,
   );
   assert.equal(existsSync(join(root, "o3")), false);
+
+  // Receiver enrollment uses force to regenerate metadata, never to change history.
+  await expectExit(
+    publish({ catalog: sqlPipe, version: "0.27.0", sourceDir: fixture(root, sqlPipe, "0.27.0", (a) => `sql-pipe ${a}`), out: join(root, "forced-downgrade"), stateDir: join(root, "o2.state"), force: true }),
+    EXIT.version,
+    /older than published/,
+  );
+  await expectExit(
+    publish({ catalog: sqlPipe, version: "0.27.0", sourceDir: fixture(root, sqlPipe, "0.27.0", () => "changed bytes"), out: join(root, "forced-replacement"), stateDir: join(root, "o1.state"), force: true }),
+    EXIT.version,
+    /same version has different content/,
+  );
+  assert.equal(existsSync(join(root, "forced-downgrade")), false);
+  assert.equal(existsSync(join(root, "forced-replacement")), false);
 
   // Same version and hashes again: no output at all.
   const again = await publish({ catalog: sqlPipe, version: "0.27.0", sourceDir: fixture(root, sqlPipe, "0.27.0", (a) => `sql-pipe ${a}`), out: join(root, "o5"), stateDir: join(root, "o1.state") });

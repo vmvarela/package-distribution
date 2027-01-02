@@ -70,7 +70,7 @@ async function npmPackage(catalog, channel, version, out, licenses, assets, supp
   const homepage = `https://github.com/${catalog.repo}`;
   const manifest = {
     name: channel.package, version, description: channel.description, license: channel.license,
-    repository: { type: "git", url: `git+${homepage}.git` }, homepage, bugs: `${homepage}/issues`,
+    repository: { type: "git", url: `git+https://github.com/${channel.repo}.git` }, homepage, bugs: `${homepage}/issues`,
     bin: { [catalog.project]: "bin/launcher.js" }, files: ["bin/", "support/"], engines: { node: ">=18" },
     ...(channel.keywords ? { keywords: channel.keywords } : {}),
     ...(channel.author ? { author: channel.author } : {}),

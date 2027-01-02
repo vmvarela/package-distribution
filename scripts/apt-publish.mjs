@@ -218,6 +218,10 @@ async function withSnapshot(buf, fn) {
 
 // Pure-ish orchestration: every check runs before the first write to out.
 // Writes only to out and the candidate state <out>.state/; never to stateRoot. Shadow runs are the same, plus a guard.
+export function assertSource(state,source) {
+  if (state?.source_repo && state.source_repo.toLowerCase() !== source.toLowerCase())
+    throw new PublishError("package state belongs to another source repository", EXIT.version);
+}
 export async function publish({ catalog, version, sourceDir, out, stateDir, releaseDate, arches, gpgKeyId, testSubset = false, shadow = false, force = false, origin, label, description }) {
   parseVersion(version);
   const errors = validateCatalog(catalog);
@@ -241,6 +245,7 @@ export async function publish({ catalog, version, sourceDir, out, stateDir, rele
   }
   const states = await readStates(stateDir);
   const state = states.get(apt.package) ?? null;
+  assertSource(state,catalog.repo);
 
   let sums;
   try {
@@ -314,7 +319,7 @@ export async function publish({ catalog, version, sourceDir, out, stateDir, rele
       }
     }
     await mkdir(pkgStateDir(stateOut, pkg), { recursive: true });
-    await writeFile(join(pkgStateDir(stateOut, pkg), "state.json"), `${JSON.stringify({ schema_version: 1, package: pkg, architectures: next }, null, 2)}\n`);
+    await writeFile(join(pkgStateDir(stateOut, pkg), "state.json"), `${JSON.stringify({ schema_version: 1, package: pkg, source_repo: pkg===apt.package?catalog.repo:states.get(pkg)?.source_repo, architectures: next }, null, 2)}\n`);
   }
 
   const siteArches = ARCHES.filter((arch) => [...plan.values()].some((next) => arch in next));
