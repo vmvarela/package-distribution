@@ -21,6 +21,7 @@ test("stage exact assets and safe PKGBUILD syntax",async()=>{
   const a=await renderAur(plan,dir);assert.equal(a,await renderAur(plan,dir));
   await writeFile(join(dir,"PKGBUILD"),a);
   assert.equal(spawnSync("bash",["-n",join(dir,"PKGBUILD")]).status,0);
+  assert.match(a,/^options=\('!strip' '!debug' 'docs' 'staticlibs' '!zipman'\)$/m);
   assert.match(a,/usr\/share\/doc\/widget\/relink\.o/);
   assert.match(a,/usr\/share\/licenses\/widget\/NOTICE/);
   assert.match(a,/usr\/share\/man\/man1\/widget\.1\.gz/);
